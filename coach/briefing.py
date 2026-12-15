@@ -60,11 +60,10 @@ _DETAIL = {
     "colonies": ("interests", "colonies", "institutions", "diplomacy"),
     "journal": ("journals", "journal_details", "decisions"),
 }
-_SCOPE = ("仅当期 actions 内的原编号可下令。专题计数为零只表示本月无可直发动作，"
-          "可能尚未接入、需确认或不满足条件，具体限制以简报明示为准。")
+_SCOPE = "仅当期 actions 内的原编号可下令。"
 _READING = ("live_gdp、live_sol 是本月面板值，gdp、sol 按 sample 采样。budget 收支为周额，投资池为余额，"
             "tax_waste 为税收浪费，uncollected_tax 为未征到的税。war_status 为本国战争支持度与伤亡，"
-            "front_status 为己方阵营优势原值、在场和在途单位。缺项或 null 表示未知，0 是实测。")
+            "front_status 为己方阵营优势原值、在场和在途单位。")
 
 
 def _pick(source, fields):
@@ -307,8 +306,8 @@ def decision_view(packet, history, plan=None):
     _industry(status, own, history, brief["actions"], topics)
     limits = _limits(own)
     if "market_orders" in status:
-        limits += ("market_orders 为首都所属市场[整数单价,买单,卖单,游戏短缺标记]，可含共同市场，买超不等于缺料。"
-                   "site_jobs 按动作编号列[实际就业,岗位上限]，input_shortages 最多列6处[行业,州,最缺商品]。"
-                   "pm_counts 为[可核算地点方案,不同配方,本月展示]，其变化按整栋每级基准，未计工资、州价、吞吐。"
-                   "build 末项为既有建筑每级储备后利润，新址无历史，不能据此推算新增回报。")
+        limits += ("market_orders 为首都市场[整数单价,买单,卖单,短缺标记]；"
+                   "site_jobs 按动作编号列[实际就业,岗位上限]；"
+                   "pm_counts 为[可选地点,配方数,展示数]；"
+                   "build 末项为既有建筑每级利润参考（0 级为新建）。")
     return {"brief": brief, "cabinet_memory": _memory(history), "plan": plan, "limits": limits}

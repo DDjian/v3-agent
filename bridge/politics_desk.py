@@ -174,7 +174,7 @@ def politics_report(status, data):
     if len(movements) == int(n_moves):
         info["movements"] = sorted(movements, key=lambda item: (-bool(item[4]), -item[2], -item[1], item[0]))
     info["guide"] = ("集团[权势%,支持度,党,状态,激进派人数]，运动[支持%,活跃%,目标活跃%,状态]。"
-                     "立法共3阶段，概率仅指下一检查点。预演按当前内阁和税级，税法收入差额周期未注明，不能直接计入周结余。")
+                     "立法共3阶段，概率为下一检查点预估。")
     institutions = {name for name, *_ in status["institutions"]}
     info["institution_max"] = {name: int(level) for name, level in rows("max") if name in institutions}
     levels = {}

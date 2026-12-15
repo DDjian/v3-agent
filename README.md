@@ -1,14 +1,14 @@
 # V3 Agent · 让 AI 内阁玩《维多利亚 3》
 
-通过本地 GUI 脚本桥直接读面板、下命令、管事件与月档，让大语言模型以玩家内阁身份游玩的《维多利亚 3》实验工具（无需截图或模拟鼠标点击）。默认单国开局，支持 Windows 本机运行或 Linux 经 SSH 主控，并内置可选多国模式。
+通过本地 GUI 脚本桥直接读面板、下命令、管事件与月档，让大语言模型以玩家内阁身份游玩的《维多利亚 3》工具（无需截图或模拟鼠标点击）。默认单国开局，支持 Windows 本机运行或 Linux 经 SSH 主控，并内置可选多国模式。
 
 [英国月报示例](examples/reports/report.md) · [建造力复盘](examples/reports/建造力复盘.jpg) · [四年战报](examples/reports/四年战报.jpg) · [支持能力清单](docs/capabilities.md)
 
-基于 Victoria 3 `1.15.3` 简体中文版，单国实机月度闭环已跑通，**前线派兵暂未接入**。
+基于 Victoria 3 `1.15.3` 简体中文版，单国实机月度闭环已跑通；前线派兵暂未支持。
 
 ## 离线演示
 
-仅需 Python 3.12（零第三方依赖），无需安装游戏或配置 API 密钥：
+仅需 Python 3.12（零第三方依赖），无需游戏或 API 密钥：
 
 ```powershell
 git clone https://github.com/DDjian/v3-agent.git
@@ -16,11 +16,11 @@ cd v3-agent
 python v3.py demo --out preview
 ```
 
-运行后打开 `preview\report.md`，旁边的 `evidence` 目录包含对应历史回合的原票与回执。
+打开 `preview\report.md`，同目录下的 `evidence` 为配套回合数据。
 
 ## 快速开始（Windows 本机）
 
-**1. 初始化隔离配置并启动游戏**（先退出游戏，把路径换成你的安装根目录；`--seat` 可换成任意 2–4 位国家代码）：
+**1. 初始化配置并启动游戏**（先退出游戏，把路径换成你的安装目录；`--seat` 可填任意 2–4 位国家代码）：
 
 ```powershell
 python v3.py setup --game 'D:\Games\Victoria 3' --seat GBR
@@ -33,7 +33,7 @@ python v3.py start
 python v3.py init --save opening.v3
 ```
 
-若首次提示已请求关闭原生 AI，保持暂停在游戏内同日另存新档后再 `init` 一次（或等到下月自动存档再登记）。
+若首次提示已请求关闭原生 AI，保持暂停在游戏内同日另存新档后再 `init` 一次（或等下月自动存档再登记）。
 
 **3. 配置模型并推进游戏**（支持 Responses 与 Chat Completions 接口）：
 
@@ -44,11 +44,11 @@ $env:V3_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'API 密钥' -AsSe
 python v3.py run --months 1
 ```
 
-正常推进结束后游戏会自动暂停在下月 1 日，战报输出在 `runtime\reports\<回合>\report.md`。如需深度核验月档变化，可按需运行 `python v3.py verify` 后重建战报；也可分步执行 `scan`、`decide`、`play`。
+正常推进结束后游戏会自动暂停在下月 1 日，战报生成在 `runtime\reports\<回合>\report.md`。如需核验存档变化，可运行 `python v3.py verify` 后重建战报；也可分步执行 `scan`、`decide`、`play`。
 
 ## 可选：Linux SSH 主控
 
-游戏在 Windows 桌面启动，AI 请求与主控命令放在 Linux 端（两端放同一版本代码，`game-host` 为 SSH 主机别名）：
+游戏在 Windows 桌面启动，AI 请求与主控命令放在 Linux 端（两端保持同版本代码，`game-host` 为 SSH 主机别名）：
 
 ```bash
 python3 v3.py --ssh game-host run --months 1
@@ -56,10 +56,10 @@ python3 v3.py --ssh game-host run --months 1
 
 ## 文档导航
 
-- [支持能力清单](docs/capabilities.md)：已实测、待验证与未接入功能一览
+- [支持能力清单](docs/capabilities.md)：已实测、待验证与暂未支持功能一览
 - [游戏桥与裁判](docs/bridge.md#ssh)：开局、分步命令、中断续跑与 Linux SSH 主控说明
 - [模型与战报](docs/agent.md)：API 变量、单次全量决策格式与记忆规则
-- [多国模式](docs/multi-agent.md)：`--multi` 同局配置与隔离边界
-- [后续开发计划](NEXT_SESSION.md)：下一阶段实机验证与能力扩展清单
+- [多国模式](docs/multi-agent.md)：`--multi` 同局配置与隔离方式
+- [后续开发计划](NEXT_SESSION.md)：下一阶段实机验证与功能扩展清单
 
-非官方玩家实验项目，请自备游戏本体与模型 API。提交或分享源码时注意排除 `runtime/` 与个人密钥。
+需自备游戏本体与模型 API；`runtime/` 存放本地存档与配置，已在 `.gitignore` 中排除。

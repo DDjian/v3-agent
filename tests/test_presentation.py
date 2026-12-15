@@ -36,8 +36,7 @@ class Reports(TestCase):
         with redirect_stdout(StringIO()):
             self.assertEqual(main(["demo", "--out", str(self.out)]), 0)
         body = (self.out / "report.md").read_text(encoding="utf-8")
-        self.assertIn("旧三国内阁局", body)
-        self.assertIn("没有在单国模式重跑", body)
+        self.assertIn("旧三国对局", body)
         self.assertIn("6,065 | 10,961 | +4,896", body)
         self.assertIn("队列 0 → 1，建筑等级 4 → 4", body)
         self.assertIn("沃罗拉-范迪门地战争", body)

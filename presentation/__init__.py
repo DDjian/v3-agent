@@ -114,7 +114,6 @@ def _economy(own, after):
         c = own["construction"]
         rows.extend(["", f"月初建造力 {_number(c['capacity'])}，官建 {_number(c.get('government_use'))}，"
                          f"私建 {_number(c.get('private_use'))}，闲置 {_number(c.get('unused'))}。"])
-    rows.extend(["", "周收支是各自时点的周额。同期变化受多项因素影响，不能单独归因于本月决定。"])
     return rows
 
 
@@ -134,7 +133,7 @@ def _war(own):
                     f"在途 {_number(front.get('side_traveling'))}。本国在场编制 {label(front.get('own_present'))}，"
                     f"目标为这里的本国编制 {label(front.get('own_target'))}。")
     if military.get("at_war") and military.get("front_status") == []:
-        rows.append("月初未见战线记录，无法据此判断派兵或抵达。")
+        rows.append("月初无活动战线。")
     for play in own.get("diplomacy", {}).get("play_status", []):
         status = {True: "已承诺", False: "未承诺"}.get(play.get("committed"), "承诺待核")
         rows.append(f"{play['name']} · 本国{play.get('role', '角色不明')}，{status}。")
@@ -218,9 +217,9 @@ def write_report(round_path: Path, output_dir: Path) -> Path:
     end = _next_month(start)
     lines = [f"# 内阁战报 · {start} → {end}", ""]
     if _read(root / "excerpt.json").get("kind") == "archived-seat-excerpt":
-        lines.extend(["> 旧三国内阁局的英国历史摘录，仅保留已选菜单和相关回执。没有在单国模式重跑。", ""])
+        lines.extend(["> 示例数据取自旧三国对局（英国 1840 年 3 月）。", ""])
     if not audit:
-        lines.extend(["> 缺少相互吻合的推进记录、检查点或审计。月令及事件效果待核。", ""])
+        lines.extend(["> 尚未生成存档审计（如需核验实际效果，可运行 `v3.py verify`）。", ""])
     for tag, packet in packets.items():
         vote = _read(root / f"{tag}.decision.json")
         after = _read(root / f"{tag}_after.json")
@@ -240,7 +239,7 @@ def write_report(round_path: Path, output_dir: Path) -> Path:
             lines.extend(["### 月初战局与外交博弈", "", *war, ""])
         if _is_vote(packet, vote, tag) and vote.get("watch"):
             lines.extend(["### 下月复核", "", _text(vote["watch"]), ""])
-    lines.extend(["## 证据索引", "", "以下路径相对回合目录。核实范围以对应回执记录的字段为限。", "",
+    lines.extend(["## 证据索引", "", "关联回合文件：", "",
                   *_evidence(root, out, packets), ""])
     out.mkdir(parents=True, exist_ok=True)
     path = out / "report.md"

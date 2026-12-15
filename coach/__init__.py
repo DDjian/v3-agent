@@ -10,15 +10,9 @@ _PROFILES = Path(__file__).with_name("profiles")
 _TAG_RE = re.compile(r"^[A-Z0-9]{2,4}$")
 _SPECIAL = {
     "event_only": "月中事件专会。沿用国策，只选这个事件的一个合法选项，不能改动已下发的月令。",
-    "treaty_only": (
-        "外交来函专会。month_start 是月初本国资料，letter 是当天条款。influence_cost 是每期影响力占用，"
-        "余量不足可能导致赤字。recipient_market 是收件国市场价和买卖单。quantity 是每周单位数，"
-        "估算的货值不能直接当作财政净支出。检查条款方向、期限、投资权能否使用及海外风险。"
-        "只选一个编号，accept 接受，decline 拒绝。不可修改月令、自行追加条件或假定已经生效。"
-    ),
+    "treaty_only": "外交来函专会。参考月初本国状态与当天条款，只选一个编号（accept 接受，decline 拒绝）。",
 }
-_ARCHIVE = ("cabinet_archive 只含本国历史。benchmarks 是历史指标，political_changes 是面板变化，"
-            "last_month.in_chosen_order 与上月 chosen 同序。待核不能视为已生效或失败。")
+_ARCHIVE = "cabinet_archive 为本国历史指标、政策变化与上月动作观察结果。"
 
 
 def _ask(payload, instructions, check):
