@@ -1,0 +1,72 @@
+{
+  "seat": "GBR",
+  "date": "1840.3.1",
+  "own": {
+    "pop": 26556118,
+    "jobless": 416838,
+    "cash": 2613903,
+    "weeklyDiff": 6065,
+    "legitimacy": 61,
+    "construction": {
+      "capacity": 90,
+      "government_use": 45,
+      "private_use": 45,
+      "unused": 0
+    },
+    "military": {
+      "at_war": true,
+      "war_roles": [
+        {
+          "name": "沃罗拉-范迪门地战争",
+          "start": "1838年11月12日",
+          "initiator": "沃罗拉",
+          "target": "范迪门地",
+          "role": "支持目标方",
+          "side": "防守方",
+          "leader": false,
+          "fronts": []
+        }
+      ],
+      "war_status": [
+        {
+          "name": "沃罗拉-范迪门地战争",
+          "support": 99,
+          "casualties": 0
+        }
+      ],
+      "front_status": []
+    },
+    "diplomacy": {
+      "play_status": [
+        {
+          "name": "印度支那的外交博弈",
+          "initiator": "清迈",
+          "target": "暹罗",
+          "start": "1840年1月8日",
+          "phase": "外交操作",
+          "escalation": 47,
+          "role": "观望",
+          "committed": false,
+          "undecided": true,
+          "war_started": false
+        }
+      ]
+    }
+  },
+  "actions": {
+    "309": [
+      "reform",
+      0,
+      73,
+      0,
+      0
+    ],
+    "42": [
+      "build",
+      "food_industry",
+      "LOWLANDS",
+      4,
+      807
+    ]
+  }
+}

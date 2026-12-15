@@ -1,0 +1,22 @@
+{
+  "seat": "GBR",
+  "date": "1840.3.17",
+  "own": {
+    "mode": "event_only",
+    "as_of": "1840.3.1",
+    "events": [
+      {
+        "id": "egyptian_crisis_events.4",
+        "title": "埃及‑奥斯曼危机"
+      }
+    ]
+  },
+  "actions": {
+    "1": [
+      "event",
+      "egyptian_crisis_events.4",
+      0,
+      "我们得密切关注这个区域。"
+    ]
+  }
+}

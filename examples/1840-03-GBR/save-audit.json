@@ -1,0 +1,152 @@
+{
+  "before": "1840.3.1",
+  "after": "1840.4.1",
+  "sha256": "8fb6a838eeb1d323fed0e2c582c05764117c599600b1c04877eab4ff3bab489e",
+  "receipts": [
+    {
+      "tag": "GBR",
+      "choice": [
+        "reform",
+        0,
+        73,
+        0,
+        0
+      ],
+      "called": true,
+      "field": "interest_groups.in_government",
+      "before": [
+        "ig_armed_forces",
+        "ig_industrialists",
+        "ig_intelligentsia",
+        "ig_petty_bourgeoisie",
+        "ig_trade_unions"
+      ],
+      "after": [
+        "ig_industrialists",
+        "ig_intelligentsia",
+        "ig_petty_bourgeoisie",
+        "ig_trade_unions"
+      ],
+      "status": "verified",
+      "expected": [
+        "ig_industrialists",
+        "ig_intelligentsia",
+        "ig_petty_bourgeoisie",
+        "ig_trade_unions"
+      ]
+    },
+    {
+      "tag": "GBR",
+      "choice": [
+        "build",
+        "food_industry",
+        "LOWLANDS",
+        4,
+        807
+      ],
+      "called": true,
+      "field": "government_queue_and_levels",
+      "before": [
+        0,
+        4
+      ],
+      "after": [
+        1,
+        4
+      ],
+      "status": "verified"
+    }
+  ],
+  "interrupts": [
+    {
+      "ticket": "002-GBR",
+      "date": "1840.3.17",
+      "tag": "GBR",
+      "choice": [
+        "event",
+        "agitator_legal_events.21",
+        0,
+        "欢迎他们的支持。"
+      ],
+      "issued": true,
+      "receipt_present": true,
+      "field": "GBR.law.115.law_restricted_child_labor.successful_law_focus",
+      "before": {
+        "GBR.law.115.law_restricted_child_labor.successful_law_focus": []
+      },
+      "after": {
+        "GBR.law.115.law_restricted_child_labor.successful_law_focus": [
+          [
+            1.0,
+            "1840.3.17"
+          ]
+        ]
+      },
+      "status": "verified",
+      "claim": "dated_modifiers_only",
+      "setbacks": [
+        0,
+        0
+      ],
+      "removal": {
+        "field": "live_event_ballot_and_next_save",
+        "before": 1,
+        "after": 0,
+        "status": "removed",
+        "receipt": true
+      },
+      "effect": {
+        "field": "GBR.law.115.law_restricted_child_labor.successful_law_focus",
+        "before": {
+          "GBR.law.115.law_restricted_child_labor.successful_law_focus": []
+        },
+        "after": {
+          "GBR.law.115.law_restricted_child_labor.successful_law_focus": [
+            [
+              1.0,
+              "1840.3.17"
+            ]
+          ]
+        },
+        "status": "verified",
+        "claim": "dated_modifiers_only",
+        "setbacks": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "ticket": "003-GBR",
+      "date": "1840.3.17",
+      "tag": "GBR",
+      "choice": [
+        "event",
+        "egyptian_crisis_events.4",
+        0,
+        "我们得密切关注这个区域。"
+      ],
+      "issued": true,
+      "receipt_present": true,
+      "field": "event_effect",
+      "before": null,
+      "after": null,
+      "status": "review",
+      "reason": "near_east_involvement_grant_not_isolated",
+      "removal": {
+        "field": "live_event_ballot_and_next_save",
+        "before": 1,
+        "after": 0,
+        "status": "removed",
+        "receipt": true
+      },
+      "effect": {
+        "field": "event_effect",
+        "before": null,
+        "after": null,
+        "status": "review",
+        "reason": "near_east_involvement_grant_not_isolated"
+      }
+    }
+  ]
+}

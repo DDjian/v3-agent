@@ -1,0 +1,28 @@
+{
+  "before": "1840.3.1",
+  "after": "1840.4.1",
+  "dispatch": {
+    "GBR": [
+      {
+        "choice": [
+          "reform",
+          0,
+          73,
+          0,
+          0
+        ],
+        "called": true
+      },
+      {
+        "choice": [
+          "build",
+          "food_industry",
+          "LOWLANDS",
+          4,
+          807
+        ],
+        "called": true
+      }
+    ]
+  }
+}

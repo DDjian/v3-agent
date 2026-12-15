@@ -1,0 +1,20 @@
+{
+  "seat": "GBR",
+  "date": "1840.3.3",
+  "sender": "奥斯曼帝国",
+  "title": "奥斯曼帝国‑大不列颠和平、友好、通商、航海条约",
+  "choice": [
+    "treaty_reply",
+    "accept"
+  ],
+  "removed": true,
+  "before": {
+    "bilateral": 1,
+    "total": 9
+  },
+  "after": {
+    "bilateral": 2,
+    "total": 10
+  },
+  "in_force_delta": 1
+}
