@@ -3,23 +3,38 @@ import re
 from . import config
 from .engine import and_, atom, emit, state, model
 from .actions import eq, local, combo
+from .event_identity import CATEGORIES, matches, queue_expr
 
-def pending(tag,y,m,key=None):
-    """Open the active player's real in-game items, including non-popup entries."""
+def pending(tag,y,m,target=None,*,flag=None):
+    """The monthly survey lists every row. A review opens only its current category and slot."""
     body=''
     gate=local(tag,y,m)
-    for cat in ('none','enactment','negotiation','revolution'):
-        expr=combo('Event.GetKey',"'|'","ToString_int32(Event.GetNumRemainingDays)","'|'","Event.GetTitle")
-        intentional = and_(gate,eq("Event.GetKey",key)) if key else gate
-        body+=model("AccessPlayer.GetEventsByCategory('"+cat+"')",
-            state('events_'+cat,intentional,[emit(tag+"|pending|",expr),"PopupManager.OpenEvent(Event.AccessSelf)"],.10))
+    if target and (target['seat']!=tag or target['category'] not in CATEGORIES):
+        raise ValueError('wrong event queue')
+    for cat in (target['category'],) if target else CATEGORIES:
+        src=f"AccessPlayer.GetEventsByCategory('{cat}')"
+        intentional=and_(gate,matches(target)) if target else gate
+        calls=[emit(tag+"|pending|",queue_expr(cat))]
+        if flag:
+            # Install the panel inert. Only the live queue row may arm it, once per dispatch.
+            intentional=and_(intentional,eq('TimeKeeper.GetCurrentDate.GetString',target['date_label']),
+                             f"EqualTo_int32(GetDataModelSize({src}),'(int32){target['count']}')",
+                             f'Not(GetVariableSystem.Exists({atom(flag)}))')
+            if 'tick' in target:
+                intentional=and_(intentional,eq('ToString_int32(TimeKeeper.GetTickOfDay)',target['tick']))
+            calls.append(f"GetVariableSystem.Set({atom(flag)},'armed')")
+        calls.append("PopupManager.OpenEvent(Event.AccessSelf)")
+        body+=model(src,state('events_'+cat,intentional,calls,.10))
     return body
 
-def event_panel(tag,y,m,selected=None):
+def event_panel(tag,y,m,selected=None,*,target=None,flag=None):
     source=(config.GAME/'gui/eventwindow.gui').read_text('utf-8-sig')
     marker=re.search(r'datamodel\s*=\s*"\[EventWindow.GetOptions\]"\s*spacing\s*=\s*5\s*item\s*=\s*\{\s*container\s*=\s*\{',source)
     if not marker: raise RuntimeError("Event panel version changed")
     gate=and_(local(tag,y,m),'EventOption.IsEnabled')
+    if target:
+        if target['seat']!=tag or target['category'] not in CATEGORIES:raise ValueError('wrong event window')
+        gate=and_(gate,matches(target,window=True))
     val=combo('Event.GetKey',"'|'",'ToString_int32(PdxGuiWidget.GetIndexInDataModel)',"'|'",'EventOption.GetText')
     hint=combo('Event.GetKey',"'|'",'ToString_int32(PdxGuiWidget.GetIndexInDataModel)',"'|'","EventOption.GetDesc","'__AS_END__'")
     payload=state("list_events",gate,[emit(tag+'|event|',val),emit(tag+'|option_help|',hint)],.18)
@@ -27,8 +42,12 @@ def event_panel(tag,y,m,selected=None):
         key,index=selected
         if not re.fullmatch(r'[a-zA-Z0-9_]+\.[0-9]+',key) or type(index)!=int or not 0<=index<=32:
             raise ValueError("invalid event")
-        cond=and_(gate,eq("Event.GetKey",key),f"EqualTo_int32(PdxGuiWidget.GetIndexInDataModel,'(int32){index}')")
-        payload+=state("pick_event",cond,[emit(tag+'|select|','Event.GetKey'),'EventOption.Select'],.40)
+        if not flag or not target or target['id']!=key:raise ValueError('missing live event binding')
+        cond=and_(gate,f"GetVariableSystem.HasValue({atom(flag)},'armed')",
+                  f"EqualTo_int32(PdxGuiWidget.GetIndexInDataModel,'(int32){index}')")
+        # Consume before Select changes the live queue and the next window can become active.
+        payload+=state("pick_event",cond,[f"GetVariableSystem.Set({atom(flag)},'spent')",
+                                          emit(tag+'|select|','Event.GetKey'),'EventOption.Select'],0)
     return {"eventwindow.gui":source[:marker.end()]+'\n'+payload+source[marker.end():]}
 
 def govt(bridge,tag,y,m,index=None,execute=False,expected=None):

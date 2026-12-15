@@ -12,13 +12,14 @@
 
 | 模块 / 文件 | 职责 |
 |---|---|
-| [v3.py](v3.py) | CLI 主入口（`setup` / `start` / `init` / `scan` / `decide` / `play` / `event` / `treaty` / `run` / `verify` / `demo` / `report`），支持 `--ssh <host>` 双机主控 |
+| [v3.py](v3.py) | CLI 主入口（`setup` / `start` / `init` / `scan` / `decide` / `play` / `event` / `treaty` / `run` / `verify` / `demo` / `report` / `continuity` / `navigation` / `confirmation`），支持 `--ssh <host>` 双机主控 |
 | [bridge/engine.py](bridge/engine.py) | GUI 热重载脚本桥、日志窗口读取、月初自动停表 |
 | [bridge/actions.py](bridge/actions.py) · [forms.py](bridge/forms.py) · `bridge/*_desk.py` | 各系统面板扫描、命令编译与物理互斥 `group()` 定义 |
 | [bridge/referee.py](bridge/referee.py) · [director.py](bridge/director.py) · [campaign.py](bridge/campaign.py) | 菜单生成、选票校验、串行派发与月度主循环 |
 | [bridge/monitor.py](bridge/monitor.py) · [eventdesk.py](bridge/eventdesk.py) · [letterdesk.py](bridge/letterdesk.py) · `bridge/treaty_*.py` | 月中事件与外交来函监听、停表及专会派发 |
+| [bridge/continuity.py](bridge/continuity.py) · [navigation.py](bridge/navigation.py) · [confirmation.py](bridge/confirmation.py) | [席位诊断和本席暂停预演](docs/bridge.md#controls)，仅离线测试过。实机检查须先获准 |
 | [bridge/remote.py](bridge/remote.py) | 单 `ssh -T` 连接主控协议（PC 跑裁判，主控跑模型） |
-| [bridge/audit.py](bridge/audit.py) | 离线存档审计（仅 `v3.py verify` 按需调用，不在主循环内运行） |
+| [bridge/audit.py](bridge/audit.py) | 离线存档审计（`verify` 按需复核月档，战报仅复用同日同键票据的去重检查） |
 | [coach/](coach/) | [briefing.py](coach/briefing.py)（单次全量简报）、[memory.py](coach/memory.py)（近 6 月隔离记忆）、[responses.py](coach/responses.py)（Responses / Chat Completions 客户端）、[profiles/](coach/profiles/)（`mandate.md` 与国家角色） |
 | [presentation/](presentation/) | Markdown 战报生成与[中文标签映射](presentation/labels.py) |
 | [extensions/multi_agent.py](extensions/multi_agent.py) | 多国模式换席与并发投票（`setup --multi` 启用） |

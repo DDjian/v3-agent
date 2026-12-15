@@ -1,4 +1,4 @@
-"""Victoria 3 1.15.3. Referee-side offline treaty inbox. No game I/O or command dispatch."""
+"""Victoria 3 1.15.3. Referee-side treaty inbox and paused GUI script builders."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -248,10 +248,13 @@ def inbox(source, seat):
 
 def select(box, seat, proposal_id):
     """Only a single, fully linked, supported article may proceed to live checks."""
-    if (seat not in SEATS or box["seat"] != seat or len(box["incoming"]) != 1
+    matches = [row for row in box["incoming"] if row["proposal_id"] == proposal_id]
+    if (seat not in SEATS or box["seat"] != seat or len(matches) != 1
             or type(proposal_id) is not int):
-        raise ValueError("wrong cabinet or ambiguous inbox")
-    item = box["incoming"][0]
+        raise ValueError("wrong cabinet or ambiguous proposal")
+    item = matches[0]
+    if sum(row["sender_id"] == item["sender_id"] for row in box["incoming"]) != 1:
+        raise ValueError("multiple drafts from this sender")
     if (item["recipient"] != seat or item["recipient_id"] != box["recipient_id"]
             or item["sender_id"] == item["recipient_id"] or item["proposal_id"] != proposal_id
             or item["review_only"]):
@@ -261,6 +264,7 @@ def select(box, seat, proposal_id):
 
 # GUI candidates only. Import formatting helpers lazily so offline use remains standalone.
 _DRAFTS = "Country.GetDraftTreaties"
+_PAIR_DRAFTS = "Country.GetDraftTreatiesWith(Treaty.GetFirstCountry.Self)"
 _TERMS = "Treaty.GetAllArticles"
 _ACTION = {"accept": "Treaty.AcceptTreatyProposal", "decline": "Treaty.DeclineTreatyProposal"}
 _COST = "FixedPointToInt(Multiply_CFixedPoint(Treaty.GetCost(Country.Self),'(CFixedPoint)1000'))"
@@ -272,12 +276,15 @@ _FLAGS = {
     "owes_first": "Treaty.DoesOweObligation(Treaty.GetFirstCountry.Self)",
     "owes_second": "Treaty.DoesOweObligation(Treaty.GetSecondCountry.Self)",
 }
-# The plain, directed clauses below have no quantity or other parameters. Additional
-# conditions and multi-clause invitations stay available for inspection only.
+# Plain clauses can use the single-article command. Compound and parameterised
+# offers go through treaty_terms, which checks each clause before submitting.
 _DIRECTED = ("trade_privilege", "foreign_investment_rights", "military_access",
              "transit_rights", "guarantee_independence", "military_assistance", "toll_exemption",
              "strait_access", "no_tolls")
 _SUPPORTED = ("defensive_pact", *_DIRECTED)
+_ONE_TIME = ("take_on_debt", "transfer_state", "join_power_bloc", "recognize_independence",
+             "transfer_subject", "establish_protectorate", "establish_tributary", "ship_transfer")
+_SPECIAL = ("goods_transfer", *_ONE_TIME)
 
 
 def _live_gate(seat, y, m, sender_id, recipient_id):
@@ -287,12 +294,27 @@ def _live_gate(seat, y, m, sender_id, recipient_id):
             or any(type(v) is not int or not 0 <= v < NONE for v in (sender_id, recipient_id))):
         raise ValueError("bad live treaty identity")
     local = and_(PAUSED, at(y, m), actor(seat) + ".IsLocalPlayer", "Country.IsLocalPlayer",
+                 "Not(GetMetaPlayer.IsObserver)",
+                 f"EqualTo_string(GetPlayer.GetIDString,'{recipient_id}')",
+                 f"EqualTo_string(GetMetaPlayer.GetPlayedOrObservedCountry.GetIDString,'{recipient_id}')",
                  f"EqualTo_string(Country.GetIDString,'{recipient_id}')")
     match = and_(local, "Treaty.IsValid", "Treaty.IsDraft", "Treaty.GetFirstCountry.IsValid",
                  "Treaty.GetSecondCountry.IsLocalPlayer",
+                 f"EqualTo_int32(GetDataModelSize({_PAIR_DRAFTS}),'(int32)1')",
                  f"EqualTo_string(Treaty.GetFirstCountry.GetIDString,'{sender_id}')",
                  f"EqualTo_string(Treaty.GetSecondCountry.GetIDString,'{recipient_id}')")
     return local, match
+
+
+def _reply_gate(review):
+    """Freeze inbox size and extra obligations as well as the selected bilateral draft."""
+    from .engine import and_
+    count = review.get("draft_count", 1)
+    if type(count) is not int or not 0 < count < 2**31:
+        raise ValueError("invalid draft count")
+    flags = review.get("flags", {})
+    return and_(f"EqualTo_int32(GetDataModelSize({_DRAFTS}),'(int32){count}')",
+                *(expr if flags.get(k) else f"Not({expr})" for k, expr in _FLAGS.items()))
 
 
 def _truth(expr):
@@ -333,7 +355,11 @@ def probe_body(seat, y, m, sender_id, recipient_id):
         data[kind + "_ask"] = _truth(f"ShouldAskConfirmation({cmd})")
         data[kind + "_desc"] = f"GetDesc({cmd})"
     inspect = state("treaty_detail", match, [row(k, v) for k, v in data.items()], .12)
+    special = "'other'"
+    for kind in _SPECIAL:
+        special = f"Select_CString(Article.HasType('{kind}'),'{kind}',{special})"
     article = {
+        "special": special,
         "clause": "Article.GetNameNoFormatting",
         "clause_effects": "Article.GetEffectsDesc",
         "from": "Article.GetFirstOrSourceCountry.GetIDString",
@@ -357,7 +383,7 @@ def _label(s):
     return "'" + s + "'"
 
 
-def read_probe(rows, seat, y, m, sender_id, recipient_id, *, box=None):
+def read_probe(rows, seat, y, m, sender_id, recipient_id, *, box=None, live=False):
     """Validate one complete set of already batch-framed live rows, never mixed seats."""
     _live_gate(seat, y, m, sender_id, recipient_id)
     data, terms = {}, defaultdict(dict)
@@ -371,7 +397,7 @@ def read_probe(rows, seat, y, m, sender_id, recipient_id, *, box=None):
             raise ValueError("unexpected seat or row")
         key, value = row[len(prefix):].split("|", 1)
         target = data
-        if key in clause_keys:
+        if key in clause_keys or key == "special":
             index, value = value.split("|", 1)
             target = terms[_number(index, 1024)]
         elif key not in fields:
@@ -379,6 +405,9 @@ def read_probe(rows, seat, y, m, sender_id, recipient_id, *, box=None):
         if key in target or "__AS_END__" in value or "AS_ROW " in value or "\n" in value:
             raise ValueError("duplicate or malformed probe row")
         target[key] = value
+    # Archived logs predate the special-article field. Live replies require it.
+    if live or any("special" in a for a in terms.values()):
+        clause_keys.add("special")
     if fields != data.keys() or any(clause_keys != a.keys() for a in terms.values()):
         raise ValueError("incomplete treaty inspection")
     dt = re.fullmatch(r"(\d{1,2})月\s*(\d{1,2}),\s*(\d{4})", data["date"])
@@ -386,7 +415,8 @@ def read_probe(rows, seat, y, m, sender_id, recipient_id, *, box=None):
         raise ValueError("unexpected live day")
     day = f"{y}.{m}.{int(dt[2])}"
     _time(day)
-    if (data["drafts"] != "1" or data["local"] != str(recipient_id)
+    draft_count = _number(data["drafts"], 2**31)
+    if (not draft_count or data["local"] != str(recipient_id)
             or data["recipient"] != str(recipient_id) or data["sender"] != str(sender_id)
             or not data["title"] or not data["country"]):
         raise ValueError("ambiguous or wrong live proposal")
@@ -406,9 +436,16 @@ def read_probe(rows, seat, y, m, sender_id, recipient_id, *, box=None):
     for i in range(size):
         a = terms[i]
         kinds = [k for k in _SUPPORTED if flag(a["is_" + k])]
-        kind = kinds[0] if len(kinds) == 1 else "unknown"
+        special = a.get("special", "other")
+        if special != "other":
+            if special not in _SPECIAL or kinds:
+                raise ValueError("bad special article")
+            kinds.append(special)
+        if len(kinds) > 1:
+            raise ValueError("conflicting article types")
+        kind = kinds[0] if kinds else "unknown"
         source, target = _number(a["from"]), _number(a["to"])
-        if kind == "unknown":
+        if kind in ("unknown", "goods_transfer"):
             blocks.append("unknown_article")
         articles.append(dict(type=kind, name=a["clause"], source_id=source, target_id=target,
                              effects=a["clause_effects"]))
@@ -420,10 +457,11 @@ def read_probe(rows, seat, y, m, sender_id, recipient_id, *, box=None):
     # and when a same-day save exists also require its bidirectional proposal link.
     pid = tid = None
     if box is not None:
+        matches = [row for row in box["incoming"] if row["sender_id"] == sender_id]
         if (box["seat"] != seat or box["recipient_id"] != recipient_id
-                or ".".join(box["date"].split(".")[:3]) != day or len(box["incoming"]) != 1):
-            raise ValueError("missing same-day proposal link")
-        item = box["incoming"][0]
+                or ".".join(box["date"].split(".")[:3]) != day or len(matches) != 1):
+            raise ValueError("missing or ambiguous same-day proposal link")
+        item = matches[0]
         if (item["recipient"] != seat or item["recipient_id"] != recipient_id
                 or item["sender_id"] != sender_id or item["binding_days"] != days
                 or [a["type"] for a in item["articles"]] != [a["type"] for a in articles]):
@@ -446,10 +484,11 @@ def read_probe(rows, seat, y, m, sender_id, recipient_id, *, box=None):
                 recipient_id=recipient_id, sender=data["country"], title=data["title"],
                 proposal_id=pid, treaty_id=tid, binding_days=days, influence_cost_milli=cost,
                 flags=flags, effects=data["effects"], immediate=data["immediate"], relations=data["relations"],
-                articles=articles, checks=checks, review_only=blocks, choices=choices)
+                articles=articles, checks=checks, review_only=blocks, choices=choices,
+                **({"draft_count": draft_count} if draft_count != 1 else {}))
 
 
-def command_body(review, fresh, choice):
+def command_body(review, fresh, choice, *, preview=False):
     """Emit one narrowly guarded candidate. Always re-probe while still paused first."""
     from .engine import actor, and_, context, emit, model, state
     if (review != fresh or choice not in _ACTION or choice not in fresh["choices"]
@@ -471,7 +510,7 @@ def command_body(review, fresh, choice):
     if any(type(v) is not int or not 0 <= v < 2**31 for v in (days, cost)):
         raise ValueError("invalid binding period or cost")
     guard = and_(pair, f"EqualTo_string(TimeKeeper.GetCurrentDate.GetString,{_label(fresh['date_label'])})",
-                 f"EqualTo_int32(GetDataModelSize({_DRAFTS}),'(int32)1')",
+                 _reply_gate(fresh),
                  f"EqualTo_int32(GetDataModelSize({_TERMS}),'(int32)1')",
                  f"EqualTo_string(Treaty.GetNameNoFormatting,{_label(fresh['title'])})",
                  f"EqualTo_int32(Treaty.GetBindingDays,'(int32){days}')",
@@ -482,5 +521,8 @@ def command_body(review, fresh, choice):
                  f"IsValid({cmd})", f"Not(ShouldAskConfirmation({cmd}))")
     execute = (f"Execute({cmd})" if choice == "accept"
                else f"PopupManager.ExecuteOrAskConfirmationIfNeeded({cmd})")
-    calls = [emit(seat + "|treaty_dispatch|", "'" + choice + "'"), execute]
+    marker = "|treaty_preview|" if preview else "|treaty_dispatch|"
+    calls = [emit(seat + marker, "'" + choice + "'")]
+    if not preview:
+        calls.append(execute)
     return context(actor(seat), model(_DRAFTS, model(_TERMS, state("treaty_reply", guard, calls, .08))))

@@ -71,6 +71,38 @@ class Reports(TestCase):
         self.assertNotIn("双边有效条约 1 → 2", body)
         self.assertNotIn("限制童工立法新增", body)
 
+    def test_same_day_event_tickets_share_no_effect_and_keep_instance_evidence(self):
+        duplicate = "interrupts/004-GBR"
+        copytree(self.root / "interrupts/002-GBR", self.root / duplicate)
+        self.edit("save-audit.json", lambda data: data["interrupts"].append(
+            dict(data["interrupts"][0], ticket="004-GBR")))
+        self.edit(duplicate + "/GBR.json", lambda p: p["own"]["events"][0].update(
+            location="42", days=92, position=1))
+        event = json.loads((self.root / duplicate / "GBR.json").read_text("utf-8"))["own"]["events"][0]
+        self.edit(duplicate + "/receipt.json", lambda r: r.update(event=event))
+        self.edit("GBR.json", lambda p: p["own"].update(events=[dict(event, separate_review=True)]))
+        body = self.report()
+        self.assertIn("月初同键待办转专会", body)
+        self.assertIn("定位州 42", body)
+        self.assertEqual(body.count("已出队 · 同日同键多票"), 2)
+        self.assertNotIn("限制童工立法新增", body)
+        self.edit(duplicate + "/receipt.json", lambda r: r["event"].update(location="77"))
+        self.assertIn("出队待核 · 效果待核", self.report())
+
+    def test_letter_receipt_tracks_siblings_and_unverified_obligations(self):
+        path = "letters/001-GBR/"
+        self.edit(path + "GBR.json", lambda p: p["own"]["letter"].update(sender_id=5, recipient_id=1))
+        self.edit(path + "receipt.json", lambda r: r.update(
+            sender_id=5, recipient_id=1, other_drafts_preserved=True, terms_check="pending_immediate_effects"))
+        body = self.report()
+        self.assertIn("其余草案已保留 · 一次性效果待核 · 持续条款履行待核", body)
+        self.edit(path + "receipt.json", lambda r: r.update(terms_check="matched"))
+        self.assertIn("有效约条款已比对，履行待核", self.report())
+        self.edit(path + "receipt.json", lambda r: r.update(other_drafts_preserved=False, sender_id=8))
+        body = self.report()
+        self.assertIn("出队待核 · 条约状态待核", body)
+        self.assertNotIn("其余草案已保留", body)
+
     def test_foreign_or_unmatched_audit_cannot_confirm_an_order(self):
         self.edit("save-audit.json", lambda data: data["receipts"][0].update(tag="FRA"))
         self.edit("result.json", lambda data: data["dispatch"]["GBR"][1].update(called=False))

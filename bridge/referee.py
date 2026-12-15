@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from . import config
 from .engine import TAGS, atom
+from .event_identity import parse_event
 from .actions import Action, TECH, LEVELS, BUDGET, TARIFFS
 from .mechanics import sector_cost, REGIONS
 from .industry_desk import observations, pm_menu, site_jobs
@@ -38,19 +39,22 @@ class Seat:
     status:dict
     choices:list[Action]
     public:dict=field(default_factory=dict)
+    def first_id(self):
+        return 1+self.status.get("event_id_offset",0) if self.status.get("mode")=="event_only" else 1
     def packet(self):
         result={"seat":self.tag, "date":self.date,
                 "own":self.status,
-                "actions":{str(i):a.description() for i,a in enumerate(self.choices,1)}}
+                "actions":{str(i):a.description() for i,a in enumerate(self.choices,self.first_id())}}
         if self.public:result["public"]=self.public
         return result
     def select(self,reply):
         """A seat never supplies a country, a game command, a target string or raw script."""
         if not isinstance(reply,list) or not all(type(i) is int for i in reply):
             raise ValueError("Please return only an array containing offered IDs")
-        if not all(1<=i<=len(self.choices) for i in reply):
+        first=self.first_id()
+        if not all(first<=i<first+len(self.choices) for i in reply):
             raise ValueError("Invalid ID")
-        actions=[self.choices[i-1] for i in reply]
+        actions=[self.choices[i-first] for i in reply]
         seen_ids=set()
         seen_groups=set()
         for i,a in zip(reply,actions):
@@ -63,7 +67,7 @@ class Seat:
             if g in seen_groups:
                 raise ValueError("Conflicting choices")
             seen_groups.add(g)
-        due={v["id"] for v in self.status.get("events",[]) if v["due"]}
+        due={v["id"] for v in self.status.get("events",[]) if v["due"] and not v.get("separate_review")}
         acknowledged={a.args[0] for a in actions if a.kind in ("event","allow_expiry")}
         if due-acknowledged: raise ValueError("Choose or explicitly defer each event expiring before the next round")
         return actions
@@ -216,15 +220,16 @@ def seat_for(turn,tag,rows):
 def append_events(status,actions,data,date):
     y,m,d=map(int,date.split(".")[:3])
     days=calendar.monthrange(y,m)[1]-d+1
+    events=[parse_event(value,clean) for value in data['pending']]
+    seen=Counter(row['id'] for row in events)
     deadlines={}
-    seen=Counter()
-    for v in data['pending']:
-        if v.count('|')<2:continue
-        key,n,title=v.split('|',2)
-        if n.lstrip('-').isdigit():
-            seen[key]+=1
-            deadlines[key]={"id":key,"days":int(n),"due":int(n)<=days,"title":clean(title)}
-    status["events"]=[deadlines[k] for k in sorted(deadlines)]
+    for row in events:
+        row['due']=row['days']<=days
+        if seen[row['id']]>1:
+            row['separate_review']=True
+        else:
+            deadlines[row['id']]=row
+    status["events"]=sorted(events,key=lambda row:(row['id'],row['days'],row.get('category',''),row.get('position',0)))
     options=defaultdict(list)
     for item in data['event']:
         if item.count('|')>=2:

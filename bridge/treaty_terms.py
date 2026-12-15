@@ -1,11 +1,10 @@
 """Read itemised terms from the recipient's own draft and its market, in one paused frame."""
 from __future__ import annotations
 from copy import deepcopy
-import re
 from .engine import actor,atom,and_,context,emit,model,state,stamp
-from .actions import local,combo
+from .actions import local
 from .staff import columns
-from .treaty_desk import _live_gate,_label,_FLAGS,_COST,_TERMS,_ACTION,_DRAFTS,_SUPPORTED
+from .treaty_desk import _live_gate,_label,_COST,_TERMS,_ACTION,_DRAFTS,_SUPPORTED,_SPECIAL,_reply_gate
 from .config import GOODS
 FIXED="FixedPointToInt(Multiply_CFixedPoint({},'(CFixedPoint)1000'))"
 QUANTITY=FIXED.format('Article.GetQuantity')
@@ -18,7 +17,7 @@ def checked_args(r):
 def goods_body(review):
     tag,y,m,sender,target=checked_args(review)
     gate,pair=_live_gate(tag,y,m,sender,target)
-    guard=and_(pair,"Article.HasType('goods_transfer')",'Article.GetGoods.IsValid')
+    guard=and_(pair,_reply_gate(review),"Article.HasType('goods_transfer')",'Article.GetGoods.IsValid')
     detail=columns('ToString_int32('+INDEX+')','Article.GetGoods.GetKey',
                    'Article.GetGoods.GetNameNoFormatting','ToString_int32('+QUANTITY+')')
     body=model(_DRAFTS,model(_TERMS,state('sample_terms',guard,[emit('item|',detail)],.12)))
@@ -43,9 +42,11 @@ def decode(r,rows):
             prices[key]=dict(zip(('price','buy_orders','sell_orders'),[int(v)/1000 for v in parts]))
         else:raise ValueError('unidentified row')
     terms=r['articles']
-    unknown={i for i,a in enumerate(terms) if a['type']=='unknown'}
+    required={i for i,a in enumerate(terms) if a['type']=='goods_transfer'}
+    if required-items.keys():
+        raise ValueError('missing treaty goods or quantity')
     for i,(key,name,raw) in items.items():
-        if i not in unknown:
+        if i>=len(terms) or terms[i]['type'] not in ('unknown','goods_transfer'):
             raise ValueError('unresolved or mismatched clause')
         a=terms[i]
         a.update(type='goods_transfer',goods=key,goods_name=name,quantity=raw/1000,
@@ -86,7 +87,7 @@ def compound_command(review,fresh,choice,*,preview=False):
         raise ValueError('invalid binding period or cost')
     cmd=_ACTION[choice]
     guard=and_(pair,f"EqualTo_string(TimeKeeper.GetCurrentDate.GetString,{_label(fresh['date_label'])})",
-          f"EqualTo_int32(GetDataModelSize({_DRAFTS}),'(int32)1')",
+          _reply_gate(fresh),
           f"EqualTo_int32(GetDataModelSize({_TERMS}),'(int32){len(fresh['articles'])}')",
           f"EqualTo_string(Treaty.GetNameNoFormatting,{_label(fresh['title'])})",
           f"EqualTo_int32(Treaty.GetBindingDays,'(int32){days}')",
@@ -102,13 +103,10 @@ def compound_command(review,fresh,choice,*,preview=False):
         test=and_(pair,f"EqualTo_int32({INDEX},'(int32){i}')",
            f"EqualTo_string(Article.GetFirstOrSourceCountry.GetIDString,'{a}')",
            f"EqualTo_string(Article.GetSecondOrTargetCountry.GetIDString,'{z}')")
-        if name in (*_SUPPORTED,'goods_transfer'):
+        if name in (*_SUPPORTED,*_SPECIAL):
             test=and_(test,f"Article.HasType('{name}')")
-        elif term.get('name'):
-            try:
-                test=and_(test,f"EqualTo_string(Article.GetNameNoFormatting,{_label(term['name'])})")
-            except ValueError:
-                pass
+        else:
+            test=and_(test,f"EqualTo_string(Article.GetNameNoFormatting,{atom(term['name'])})")
         if name=='goods_transfer':
             key,amount=term['goods'],term['quantity_milli']
             if type(amount) is not int or not 0<amount<2**31:raise ValueError('wrong item')

@@ -807,6 +807,8 @@ def interrupts(folder, src, dst):
                 raise ValueError('invalid interrupt receipt ' + ticket.name)
         if receipt and receipt.get('days_left', matched[0]['days']) != matched[0]['days']:
             raise ValueError('interrupt deadline mismatch ' + ticket.name)
+        if receipt and ('event' in receipt or 'position' in matched[0]) and receipt.get('event') != matched[0]:
+            raise ValueError('interrupt instance mismatch ' + ticket.name)
         roster = load_seats(folder)[tag] if a.args[0] == 'generals.1' else None
         evidence = event_proof(src, dst, tag, a, day=seat.date, receipt=receipt, issued=issued, seat=seat, month_seat=roster)
         rows.append({'ticket': ticket.name, 'date': seat.date, 'tag': tag, 'choice': a.description(),
@@ -823,7 +825,7 @@ def reject_reused_effects(rows, start):
     for same in tickets.values():
         if len(same) > 1:
             for row in same:
-                for item in (row, row['effect']):
+                for item in (row, row.get('effect', {})):
                     item.update(status='review', reason='ambiguous_same_day_ballots')
 
 

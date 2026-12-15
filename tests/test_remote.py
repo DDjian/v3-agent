@@ -19,6 +19,11 @@ from bridge.actions import Action
 from bridge.director import dump
 from bridge.eventdesk import read
 from bridge.referee import Seat
+from bridge.saves import sha
+if __package__:
+    from .test_bridge import synthetic
+else:
+    from test_bridge import synthetic
 
 
 class Remote(unittest.TestCase):
@@ -89,10 +94,18 @@ class Remote(unittest.TestCase):
         dump(self.root / "config.json", {"game": str(self.root.parent / "game"), "seats": tags, "multi": True})
         dump(self.root / "tables.json", {"methods": {}, "regions": [], "native": {}, "goods": [],
                                          "catalogue": {"law": {}, "research": {}, "institution": {}}})
-        dump(self.root / "current.json", {"round": path.name, "date": "1836.6.1"})
+        source = self.root / "profile/save games/autosave.v3"
+        archive = self.root / "evidence/1836.6.1.v3"
+        for file in (source, archive):
+            file.parent.mkdir(parents=True)
+            file.write_bytes(synthetic(tags=tags, disabled=(1, 2)))
+        ids = {"A1": [1, False], "FRA2": [2, False]}
+        dump(self.root / "current.json", {"round": path.name, "date": "1836.6.1",
+             "seats": ids, "save": source.name, "sha256": sha(archive)})
+        dump(path / "scan.json", {"source_sha256": sha(archive)})
         previous = path.parent / "1836.5.1-old"
         previous.mkdir()
-        dump(previous / "result.json", {})
+        dump(previous / "result.json", {"seats": ids})
         seats = {}
         for tag in tags:
             seat = Seat(tag, "1836.6.1", {"private": tag}, [Action("tax", ("high",))])

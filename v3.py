@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import sys
@@ -49,6 +50,11 @@ def _acquire_lock(lock):
             raise RuntimeError(f"另一裁判进程正在运行 (PID={raw or '未知'})：{lock}")
 
 
+def _show_json(data, on_report):
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    (on_report or sys.stdout.write)(text)
+
+
 def main(argv=None, *, vote=None, on_report=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if vote is None and args and args[0].partition("=")[0] == "--ssh":
@@ -66,6 +72,9 @@ def main(argv=None, *, vote=None, on_report=None):
     for command, detail in (
             ("setup", "从自己的安装目录生成隔离配置"), ("start", "在 PC 桌面启动隔离游戏"),
             ("init", "登记月初暂停档，不走时"),
+            ("continuity", "离线核对隔离档与登记席位，输出 JSON"),
+            ("navigation", "暂停预演本席编制和路线，不派遣，输出 JSON"),
+            ("confirmation", "暂停读取确认窗或请求日志专窗，不代答，输出 JSON"),
             ("scan", "读本国菜单"), ("decide", "向配置的模型提交本国简报并保存月令"),
             ("play", "派发已校验月令，遇票据或月初暂停"), ("event", "只为月中事件投票"),
             ("treaty", "只为待答条约投票"), ("run", "连续自动推进指定月数（含月中事件与来函）"),
@@ -81,6 +90,21 @@ def main(argv=None, *, vote=None, on_report=None):
             cli.add_argument("--continue", dest="resume", action="store_true", help="载入隔离配置的最近存档")
         if command == "init":
             cli.add_argument("--save", default="autosave.v3", help="隔离配置中已暂停的月初文本档文件名")
+        if command == "continuity":
+            cli.add_argument("--save", default="autosave.v3", help="隔离文本档文件名，默认 autosave.v3")
+        if command in ("navigation", "confirmation"):
+            cli.add_argument("--seat", metavar="TAG", help="当前已登记席位，单国可省略，不自动换席")
+        if command == "navigation":
+            cli.add_argument("--army", metavar="ID", help="单选军团并取消，可附带战线")
+            cli.add_argument("--front", metavar="ID", help="配合 --army 预演战线路线")
+            cli.add_argument("--fleet", metavar="ID", help="与 --sea 一起预演舰队任务")
+            cli.add_argument("--sea", metavar="STATE_KEY", help="海区定义键")
+            cli.add_argument("--planner", action="store_true", help="仅读取已打开的海运规划器")
+        if command == "confirmation":
+            cli.add_argument("--journal", metavar="KEY", help="请求日志专窗时须同时提供实例号、下标与名称")
+            cli.add_argument("--instance", metavar="ID")
+            cli.add_argument("--index", type=int, metavar="N")
+            cli.add_argument("--name", metavar="TEXT")
         if command == "scan":
             cli.add_argument("--government", action="store_true", help="兼容保留，现默认已包含组阁预演")
             cli.add_argument("--no-government", action="store_true", help="跳过组阁预演")
@@ -99,6 +123,13 @@ def main(argv=None, *, vote=None, on_report=None):
         return 0
     config.load(opts.runtime)
     from bridge import campaign
+    if opts.cmd == "continuity":
+        _show_json(campaign.diagnose_save(opts.save), on_report)
+        return 0
+    if opts.cmd in ("navigation", "confirmation"):
+        tag = opts.seat if opts.seat is not None or len(config.TAGS) > 1 else config.TAGS[0]
+        if tag not in config.TAGS:
+            raise ValueError("请用 --seat 指定当前已登记的席位")
     if opts.cmd == "verify":
         campaign.verify_rounds()
         return 0
@@ -111,7 +142,16 @@ def main(argv=None, *, vote=None, on_report=None):
         config.check_version()
         from bridge.engine import Bridge
         bridge = Bridge()
-        if opts.cmd == "init":
+        if opts.cmd == "navigation":
+            from bridge import navigation
+            day = campaign.live_today(bridge, campaign.baseline(), tag)["date"]
+            _show_json(navigation.preview(bridge, tag, day, army=opts.army, front=opts.front,
+                                          fleet=opts.fleet, sea=opts.sea, planner=opts.planner), on_report)
+        elif opts.cmd == "confirmation":
+            from bridge import confirmation
+            _show_json(confirmation.preview(bridge, tag, journal=opts.journal, instance=opts.instance,
+                                            index=opts.index, name=opts.name), on_report)
+        elif opts.cmd == "init":
             campaign.initialize(bridge, opts.save)
         elif opts.cmd == "scan":
             campaign.scan(bridge, not opts.no_government)

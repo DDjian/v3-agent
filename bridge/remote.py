@@ -67,8 +67,8 @@ def serve(main):
         _send(wire, jobs=jobs)
         return receive()["votes"]
 
-    def report(path):
-        _send(wire, report=path.read_text("utf-8"))
+    def report(output):
+        _send(wire, report=output if isinstance(output, str) else output.read_text("utf-8"))
 
     with redirect_stdout(sys.stderr):
         return main(receive()["argv"], vote=vote, on_report=report)

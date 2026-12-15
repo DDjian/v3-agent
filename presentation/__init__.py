@@ -56,6 +56,9 @@ def _verified_audit(root, before, result, checkpoint):
             or audit.get("sha256") != digest or any(r.get("before") != before or r.get("after") != after
                                                    for r in (audit, result))):
         return {}
+    # Recheck old reports too. A single dated effect cannot confirm two same-day votes.
+    from bridge.audit import reject_reused_effects
+    reject_reused_effects(audit.get("receipts", []) + audit.get("interrupts", []), before)
     return audit
 
 
@@ -71,6 +74,8 @@ def _is_vote(packet, vote, tag):
 
 
 def _effect(row, choice):
+    if row.get("reason") == "ambiguous_same_day_ballots":
+        return "同日同键多票，效果无法逐件归因"
     if row.get("status") == "already_targeted":
         return "沿用原目标"
     if row.get("status") != "verified":
@@ -140,6 +145,28 @@ def _war(own):
     return ["- " + _text(line) for line in rows]
 
 
+def _letter_proof(letter, receipt, removed, choice):
+    same = all(receipt.get(k) == letter.get(k) for k in ("sender", "title", "sender_id", "recipient_id"))
+    if not removed or not same:
+        return "出队待核 · 条约状态待核"
+    parts = ["已出队"]
+    a, b = (receipt.get(k, {}).get("bilateral") for k in ("before", "after"))
+    counts = type(a) is int and type(b) is int and b - a == receipt.get("in_force_delta")
+    parts.append(f"当场回读双边有效条约 {a} → {b} 份" if counts else "条约状态待核")
+    if "other_drafts_preserved" in receipt:
+        parts.append("其余草案已保留" if receipt["other_drafts_preserved"] is True else "其余草案待核")
+    status = receipt.get("terms_check")
+    if status == "pending_immediate_effects":
+        parts.append("一次性效果待核")
+        if counts and b > a:
+            parts.append("持续条款履行待核")
+    elif status == "matched" and counts:
+        parts.append("有效约条款已比对，履行待核" if choice[1] == "accept" else "原约未变")
+    elif status:
+        parts.append("条款待核")
+    return " · ".join(parts)
+
+
 def _meetings(root, tag, start, audit):
     meetings = []
     for kind in ("letters", "interrupts"):
@@ -159,25 +186,23 @@ def _meetings(root, tag, start, audit):
             choice = vote["chosen"][0]
             removed = (receipt.get("seat") == tag and receipt.get("date") == day
                        and receipt.get("choice") == choice and receipt.get("removed") is True)
-            proof = "已出队" if removed else "出队待核"
             if kind == "interrupts":
                 event = _matching(packet["own"].get("events", []), id=choice[1])
                 title = action_text(choice, event.get("title"))
+                if "position" in event or "event" in receipt:
+                    removed = removed and receipt.get("event") == event
+                if "location" in event:
+                    title += f"（定位州 {event['location']}，余 {event['days']} 天）"
+                proof = "已出队" if removed else "出队待核"
                 row = _matching(audit.get("interrupts", []), ticket=ticket.name, date=day,
                                 tag=tag, choice=choice, receipt_present=True)
-                matched = removed and row.get("status") == "verified"
-                proof += " · " + (_effect(row.get("effect", {}), choice) if matched else "效果待核")
+                effect = row.get("effect", {}) if row.get("status") == "verified" else row
+                proof += " · " + (_effect(effect, choice) if removed else "效果待核")
             else:
                 letter = packet["own"].get("letter", {})
                 title = f"{letter.get('sender', '来函')}《{letter.get('title', '草案')}》· {action_text(choice)}"
-                a, b = (receipt.get(k, {}).get("bilateral") for k in ("before", "after"))
-                matches_letter = all(receipt.get(k) == letter.get(k) for k in ("title", "sender"))
-                if (removed and matches_letter and type(a) is int and type(b) is int
-                        and b - a == receipt.get("in_force_delta")):
-                    proof += f" · 当场回读双边有效条约 {a} → {b} 份"
-                else:
-                    proof += " · 条约状态待核"
-            meetings.append((_date(day), [f"- **{day}**　{_text(title)}", f"  - 内阁原话「{_text(vote.get('line', '未记录'))}」",
+                proof = _letter_proof(letter, receipt, removed, choice)
+            meetings.append((_date(day), [f"- **{day}**　{ticket.name} · {_text(title)}", f"  - 内阁原话「{_text(vote.get('line', '未记录'))}」",
                                           f"  - {_text(proof)}"]))
     return [line for _, lines in sorted(meetings, key=lambda v: v[0]) for line in lines]
 
@@ -232,7 +257,9 @@ def write_report(round_path: Path, output_dir: Path) -> Path:
                           "**内阁的判断**　" + _text(vote.get("why", "未记录")), ""])
         lines.extend(["### 月令与回读", "", *_orders(tag, packet, vote, result, audit), "",
                       "### 财政与就业", "", *_economy(own, after), ""])
-        meetings = _meetings(root, tag, start, audit)
+        meetings = [f"- 月初同键待办转专会 · {_text(e['id'])} · 余 {e['days']} 天"
+                    for e in own.get("events", []) if e.get("separate_review")]
+        meetings.extend(_meetings(root, tag, start, audit))
         lines.extend(["### 事件与来函", "", *(meetings or ["未见本国专会记录。"]), ""])
         war = _war(own)
         if war:

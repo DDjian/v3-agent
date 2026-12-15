@@ -25,12 +25,69 @@ export V3_API_URL V3_API_MODEL V3_API_KEY
 ## 决策与记忆
 
 - **单次全量决策**：[简报模块](../coach/briefing.py)每回合一次将本国完整面板、公开情报与本期全部可选动作编号（`actions`）提交给内阁，内阁根据[通用国策](../coach/profiles/mandate.md)与国家角色返回 `picks` 及发言、理由、观察点与策略。英、法、普已有[专属角色](../coach/profiles/)，其他国家使用通用内阁角色。
-- **不限下单数量**：月令没有数量上限，支持同月跨州排建、在 `picks` 中重复同一个 `build` 编号排建多级、同月切换多处生产方式及同商品进出口关税并设；非 `build` 编号每项至多选一次，当月有选项的事件须逐一作答。
-- **月中专会**：游戏中途弹出事件或外交来函时，只向当事国投递对应票面（`event_only` 或 `treaty_only`），单选一项执行并继续走时。
-- **连续记忆**：[记忆模块](../coach/memory.py)自动汇总近 6 个已完成回合（有 `result.json`）的本国指标、策略与政策变化，并按国家严格隔离。
+- **不限下单数量**：月令没有数量上限，支持同月跨州排建、在 `picks` 中重复同一个 `build` 编号排建多级、同月切换多处生产方式及同商品进出口关税并设；非 `build` 编号每项至多选一次，本月到期的单件事件须选择或显式允许到期。标有 `separate_review` 的同键行转交专会。
+- **月中专会**：监控识别新事件或条约草案后，只向当事国投递对应票面（`event_only` 或 `treaty_only`），每张票只选该票 `actions` 中的一项。编号可能不从 1 开始。答复后重查待办，逐件办完才续走。[同键事件和不同发件国的条约草案](bridge.md#inbox-research)已接入，尚待实测。无法唯一定位时停表，其他外交来函尚未接入。
+- **连续记忆**：[记忆模块](../coach/memory.py)自动汇总近 6 个已完成回合（有 `result.json`）的本国指标、策略与政策变化，并按国家严格隔离。国家 ID 或登记席位不符时禁止沿用旧票和历史记忆。[席位诊断](bridge.md#controls)、`queue.json`、`observed.json` 仅供裁判核对，不发给内阁。
 
 ## 战报查看
 
 执行 `python v3.py demo --out preview` 可生成基于[英国历史摘录](../examples/1840-03-GBR/excerpt.json)的示例战报 `preview/report.md`。
 
 正式对局中，每月结束后会在 `runtime/reports/<回合>/report.md` 自动生成战报；若对某月运行过 `python v3.py verify` 补全存档审计，可用 `python v3.py report <回合目录> --out <输出目录>` 重建含核验细节的战报。能力范围见[支持能力清单](capabilities.md)。
+
+同日同席同键的事件按专会票号展示。即时出队与月末效果分开核，不能逐票归因时保留待核。条约回执另记其余草案是否保留。`terms_check=matched` 只说明当场比对结果，持续履行仍待核。`pending_immediate_effects` 表示一次性后果未核实，混合约还需跟踪持续部分。
+
+<a id="industry-research"></a>
+## 建设调研：先找瓶颈，再比较利润
+
+建议让内阁每月先判断**哪里运不出去、建造力够不够、扩建后缺什么**，再比较选址和利润。下文是针对原版 1.15.3 的研究建议，未改动现行提示词、菜单或裁判，也未实机验证模组兼容性。
+
+### 社区方案做了什么
+
+- **已读实现**。[OGAS 自动和面机](https://steamcommunity.com/sharedfiles/filedetails/?id=3092955121) 的本地关键脚本与[公开仓库快照](https://github.com/CangNiMa/OGAS/tree/00bae615582d38aa561e6b5504a462dcb4a9f65d)一致，内部版本为 `20261112`，元数据未指定游戏版本。[每周调度](https://github.com/CangNiMa/OGAS/blob/00bae615582d38aa561e6b5504a462dcb4a9f65d/common/journal_entries/cnm_construct_manager.txt)按开关分别处理建造部门、铁路和普通扩建。[建造部门](https://github.com/CangNiMa/OGAS/blob/00bae615582d38aa561e6b5504a462dcb4a9f65d/common/scripted_effects/cnm_auto_construction_sector_manager.txt)看净收入、扩一级的成本和队列时长，优先扩建已有部门。[铁路](https://github.com/CangNiMa/OGAS/blob/00bae615582d38aa561e6b5504a462dcb4a9f65d/common/scripted_effects/cnm_auto_railway_manager.txt)看州基建缺口、可用生产方式和已排等级。[自动化调整](https://github.com/CangNiMa/OGAS/blob/00bae615582d38aa561e6b5504a462dcb4a9f65d/common/scripted_effects/cnm_pm_manager_scripted_effects.txt)在缺工时释放劳力、失业严重时增加岗位。
+- **已读排序规则**。普通扩建按[每级周利润除以建造成本](https://github.com/CangNiMa/OGAS/blob/00bae615582d38aa561e6b5504a462dcb4a9f65d/common/script_values/cnm_construct_script_values.txt)比较，还可考虑州建造效率和[行业权重](https://github.com/CangNiMa/OGAS/blob/00bae615582d38aa561e6b5504a462dcb4a9f65d/common/scripted_effects/MANUAL_building_weight_config.txt)。例如钢厂、稻田、鸦片种植园分别取 1.5、0.6、0.8。作者说明配方以原版为准，其他模组改过投入产出时可能算错。
+- **仅据作者介绍**。[AutoBuilder](https://steamcommunity.com/sharedfiles/filedetails/?id=3502212709) 优先压低建材成本，作者也提醒小国容易超支。可借鉴判断顺序，保留各国自己的财政取舍。
+- **中文工坊对照**。[自动建造助手](https://steamcommunity.com/sharedfiles/filedetails/?id=3799081636) 的作者标注 v0.6.4、适配 1.15.x。可借鉴扩建前核对就业率和在建项目的做法。95% 就业率和队列上限是该模组的设置，无需移植到裁判，也不采用提高资源上限的功能。
+
+### 工坊脚本核对与鸣谢
+
+感谢 zzzwww（前两项）和 Angel（第三项）分享方案。路径从各模组的 `common/` 起算。前两项工坊页面标注 1.13，三份本地元数据都未声明支持的游戏版本。
+
+- [Supply Chain Semi-Auto Builder](https://steamcommunity.com/sharedfiles/filedetails/?id=3357811223) 的 `journal_entries/zw_scsab_je.txt` 在 1 月和 7 月检查建造部门。`scripted_effects/zw_scsab_effects_1_construction_sector.txt` 先看队列是否够忙，用固定净收入和投资池流入估算可负担总等级，再扣已有、已排等级，按接入和劳力筛州。普通产业另走 `zw_scsab_effects_5_supply_chains.txt`，在所选产业链内筛就业率至少 95% 且盈利的建筑，按每级周利润和州建造效率排序。在建、接入不足或缺料会扣分。内阁可沿用这套排查顺序，再用 OGAS 的单位建造成本收益比较不同工期的项目。投资池流入不能直接当国库结余。
+- [Auto-Apply PMs](https://steamcommunity.com/sharedfiles/filedetails/?id=3353797125) 的 `journal_entries/zw_aap_je.txt` 可将每批上限设为 1 或 3 处。`scripted_effects/zw_aap_effects_13_building_construction_sector.txt` 优先挑等级低的部门，先查生产方式能否启用，再查州价。铁框架看铁和工具，钢框架看钢、玻璃、炸药和工具。这里的州价门槛来自 `zw_value_price_3`，当前简报没有州价，不能照搬。
+- [Smarter Ai](https://steamcommunity.com/sharedfiles/filedetails/?id=3156942400) 在 `ai_strategies/00_default_strategy.txt` 的 `wanted_construction_output` 中，随收入、投资池、储备和技术调整目标建造力。`goods_stances` 把蒸汽机技术和铁、煤供应联系起来，`technology/technologies/SA_production.txt` 给大气式蒸汽机和铁路很高的科研权重。**成本必须按原版重算。** 其 `buildings/SA_construction.txt` 引用的成本键在原版 `game/common/script_values/building_values.txt` 中为 100 点，原版 `game/common/buildings/13_construction.txt` 采用的键为 25 点。这是建造一级所需的建造点，另算投产后的每周材料费。
+
+<a id="investment-research"></a>
+### 投资池在涨，先查什么
+
+**先分清等资金、等施工和找不到合适的州。** `construction_queue.gui:71,79` 与原版英文 `interfaces_l_english.yml:6648–6657` 把近期交易、预计收购、扩建和等待原因分开。原版交易历史最多 20 项、保留 365 天（`common/defines/00_ai.txt:932–933`）。等前一个项目完工、建造力长期用满且财政承受得住时，扩建部门才有依据。若无合适州，先检查劳力、资格和基建。
+
+| 想判断什么 | 读数和算法 | 容易混淆的地方 |
+|---|---|---|
+| 私建拿到多少施工能力 | 优先份额看 `country_private_construction_allocation_mult`，实际用量看 `private_use`，另查活跃队项和工期 | 优先份额不能代替实际使用量 |
+| 资金积压了多久 | 用 `GetInvestmentPool` 取余额。同期周总流入为正时，余额除以周总流入得到积压周数 | `GetInvestmentPoolChange` 是净变化。总流入减净变化还可能包含收购，不能都算施工费 |
+| 还能按当前速度支撑多久 | 周净变化持续为负时，余额除以周净流出粗估耗尽周数 | 国库的 `GetInvestmentIncome` 不能代替投资池再投资。`triggers.log:14109–14128` 有 `investment_pool_gross_income/net_income` 脚本值，GUI 数字入口尚待核定 |
+
+**三种判断应分列。** 原版玩家[重要行动](capabilities.md#construction)只在 `has_sufficient_construction_capacity_for_investment` 为否且 `investment_pool_net_income` 至少 40,000 时报警。原生 AI 则会在积压达到 52 周流入且实际建造产出不足目标 75% 时优先扩建（`common/defines/00_ai.txt:739–742,752–753`）。目标还受人口、收入、法律和战略等影响，`common/ai_strategies/00_default_strategy.txt:5552–5687` 的 `investment_pool_income` 不能直接认作总流入或净流入。内阁应结合本国财政和排队原因作决定，无须套用这两套门槛。
+
+版本背景见[官方经济设计 #185](https://store.steampowered.com/news/app/529340/view/676255623445217326)、[公测修正 #191](https://store.steampowered.com/news/app/529340/view/703281660030877912)和[正式版 #196](https://store.steampowered.com/news/app/529340/view/680766201707627231)。公测曾因高估当地商品需求而过建铁路，正式版明确加入按投资池利用情况扩建的行为。
+
+### 估算投产后的变化
+
+- **先扣在建项目。** 建造部门每级基准占 2 点基建（`common/building_groups/00_building_groups.txt:633–640`）。州余量 +3，已排一级又拟加一级，其他条件不变时投产后余量为 −1。官建、私建都要计入。用 `State.GetConstructionEfficiencyForBuildingType` 比工期，完工再看实雇、基建和市场接入。
+- **比较多种补基建办法。** 按 `common/production_methods/11_private_infrastructure.txt:18–35,96–143`，满员早期列车每级耗发动机 5、煤 2，提供基建 20。换普通蒸汽列车仅多 5 基建，多耗煤 3，机械师多 100、劳工少 100。基础港口耗帆船 6，提供基建 3。城市中心从无路灯换煤气灯每级耗煤 2、基建 +1（`06_urban_center.txt:83–110`），当前桥尚未解析该文件或纳入城市中心。
+- **判断招工为什么停了。** 按英文界面文案 4619–4624 行依次查 `IsActivelyDownsizing`、`ShouldShowAsUnableToHire`、`ShouldShowAsUnwillingToHire`、`ShouldShowAsHiring`，均否就记未标示。结合 `GetHiringAnalysisDesc/GetExpensesAnalysisDesc` 和当地职业资格。失败后可能等 4 周，涨薪或招工率变化可提前重试。缺料惩罚逐日变化，供应恢复后仍需观察（`common/defines/00_defines.txt:421–427,611–614`）。
+- **判断大学还能带来多少收益。** `common/static_modifiers/00_code_static_modifiers.txt:7–10,834–844` 的基础周创新上限为 50、传播为 25。识字率按 0–1 缩放分别增加最多 150 和 75，每点未用创新可给传播增加 0.2，其他修正另算。传播需要已有别国取得的候选，按类每周随机。研究已达上限且没有可传播目标时，不能按新增创新等量缩短工期。
+
+### 怎样用现有简报选址
+
+1. **找出受阻的州。** 参考[原版建议](../bridge/adviser.py)的 `native_advice` 基建和债务提示，比较 `regions` 的基建余量、接入率、失业人口，用 `site_jobs` 查候选建筑是否招满，结合 `industry_signals.input_shortages` 找断料点。若基建不足，比较当期可选的铁路、港口及能增加基建的 `pm`，再查在建项目。仅凭接入率低还不能断定缺铁路。
+2. **估算扩建的代价。** 对照 `construction.unused`、`queue_weeks`、官私用量与 `weeklyDiff`、利息和信用余量。建造力用满且积压持续时，用 `construction.one_level` 的满负荷材料费除以新增建造力，粗比单位成本，另留工资和涨价余量。按当前配方查 `market_orders`。木结构看木材和布料，铁框架再看铁和工具，钢框架转看钢、玻璃、炸药和工具。铁贵时也检查矿场是否缺工具，避免再建一座同样缺料的矿。
+3. **用需求解释盈利项目。** `build` 的利润来自已有建筑，新建显示的零不代表预期亏损。原版农场的果园是生产方式，比较 `pm` 的水果增量、粮食变化和岗位变化。稻田可缓解粮荒，鸦片种植园可补有证据的需求。若只见高利润，先比较它们与建材、交通项目争用的人手和工期。保留全部合法编号和多级建造能力，模型可因国策调整先后，无需禁建名单或固定配额。
+4. **把科研和换产放在同一笔账里。** 铁长期短缺时，比较扩矿的 `build` 与现有矿场的 `pm`。按原版 `game/common/production_methods/03_mines.txt`，铁矿从“镐和铲”换为“大气蒸汽机泵”，满员每级每周多产铁 20、多耗煤 10 和工具 5。切换影响该州整座铁矿，须用[菜单](../bridge/actions.py)的每级差额乘现有等级。若煤和工具充足，可选较小的矿先换，下月核对招工和缺料再扩大。若尚未解锁且当期有对应 `research`，可先研究“大气式蒸汽机”（`atmospheric_engine`），同步补煤和工具，等后续简报出现合法 `pm` 再下令。
+
+**月度复盘示例（假设值）。** 甲州基建余量 −6、接入 84%，已有铁路在建。乙州余量 +12、接入 100%，铁矿满员且当地仍有失业人口。铁框架部门用满建造力，首都市场铁买单 120、卖单 90。原版铁框架建造部门满员满负荷时，每级基准增加 5 点建造力，每周耗铁 50、木材 40、布料 20、工具 10。若已排一级又拟加一级，按两级投产合计估算，建造力将增加 10 点，每周新增铁需求 100。现有铁缺口 30 在其他供需不变时会扩大到 130。内阁可在乙州扩铁矿，甲州先看铁路进度，把“铁买卖差 30、甲州接入 84%、周结余 +2,000”写进 `watch`。下月用 `cabinet_archive.last_month` 和新简报核对。若铁矿只进了队列，不能算已增产。若投产后铁缺口收窄、结余可承受，再考虑增设建造部门。若接入仍低，复查铁路招工和投入。
+
+读数边界见[产业面板](../bridge/industry_desk.py)、[建造成本](../bridge/mechanics.py)、[队列](../bridge/queue_evidence.py)和[内阁记忆](../coach/memory.py)。`market_orders` 是首都市场数据，不能代替州价。`construction.projects` 只展示官建前 12 项，未显示的项目仍可能在排队。
+
+**下一轮只读实验（待验证）。** 原版 1.15.3 的 `gui/map_markers.gui` 第 5694、5699 行先给商品指定州，再取州价。选本国同一市场中铁价不同的两个州，在同一暂停时点对照原版地方价格面板。尝试用 `Goods.WithStateContext(State.Self)` 逐州读取 `Goods.GetStatePrice`，核对返回的州、商品键、州产量和消费量（`GetStateProduction`、`GetStateConsumption`），另记同一市场的 `GetMarketPrice`。两州读数应分别与面板显示精度一致，市场价应相同。若州或商品错位、两州都返回市场价，先保留州价未知，不用于选址。

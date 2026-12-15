@@ -127,6 +127,8 @@ def _controls(rows, parent=None):
             info["reason"] = "名称重复，无法唯一定位"
             continue
         pos, raw, fields = matches[0]
+        if len(fields["name"]) == 1 and re.fullmatch(r"0|[1-9]\d{0,3}", pos) and int(pos) < 1024:
+            info["index"] = int(pos)
         for field, limit in (("description", 160), ("effects", 320), ("cooldown", 64), ("remaining", 64)):
             value = plain(_one(fields[field]), limit)
             if value and value != name:
@@ -179,7 +181,7 @@ def read_desk(status, lines):
         if not sep or not _ID.fullmatch(instance):
             details[key] = {"status": "同类型日志重复或缺少实例标识，未开放操作"}
             continue
-        entry = details[key] = {"title": plain(title, 100) or key}
+        entry = details[key] = {"title": plain(title, 100) or key, "instance": instance}
         for field in ("goal", "status", "progress"):
             text = plain(_one(fields[field]))
             if text and text != entry["title"]:

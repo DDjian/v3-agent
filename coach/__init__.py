@@ -53,7 +53,7 @@ def _reply(reply, visible, own):
         raise ValueError("专会只能选一项")
     chosen = [visible[str(i)] for i in picks]
     events = {action[1] for action in visible.values() if action[0] == "event"}
-    events.update(e["id"] for e in own.get("events", ()) if e.get("due"))
+    events.update(e["id"] for e in own.get("events", ()) if e.get("due") and not e.get("separate_review"))
     answered = [action[1] for action in chosen if action[0] in ("event", "allow_expiry")]
     if events.difference(answered) or len(answered) != len(set(answered)):
         raise ValueError("请逐一处理有选项或即将到期的事件，每个事件仅选一项")

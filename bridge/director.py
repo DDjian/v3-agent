@@ -37,7 +37,8 @@ def load_seats(p):
 
 def dispatch_orders(b,turn,p,reply):
     if set(reply)!={'turn','picks'} or reply['turn']!=p.name: raise ValueError("Wrong turn")
-    picked=validate(load_seats(p),reply['picks'],turn.date)
+    seats=load_seats(p)
+    picked=validate(seats,reply['picks'],turn.date)
     y,m=ym(turn.date)
     planned={}
     for tag,actions in picked.items():
@@ -56,7 +57,8 @@ def dispatch_orders(b,turn,p,reply):
         rows=[]
         for a in actions:
             if a.kind=='event':
-                rows+=b.run(pending(tag,y,m,a.args[0]),seat,1.04,panels=event_panel(tag,y,m,a.args[:2]))
+                from .eventdesk import dispatch_monthly
+                rows+=dispatch_monthly(b,y,m,seats[tag],a)
             elif a.kind=='reform':
                 rows+=govt(b,tag,y,m,a.args[0],True,a.args[1:])
         priority=next((a for a in actions if a.kind=='priority'),None)

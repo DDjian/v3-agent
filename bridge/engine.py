@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+from contextlib import ExitStack
 from datetime import datetime
 
 from . import config
@@ -14,6 +15,8 @@ PLAYER = f'And({BASE},And(Not(IsObserver),GetPlayer.IsValid))'
 PAUSED = f'And({PLAYER},TimeKeeper.IsPaused)'
 IDLE = 'widget = { name = astra_lab size = { 1 1 } visible = no }\n'
 WIDGET = 'gui/astra.gui'
+CORE_PANELS = ('eventwindow.gui', 'politics_panel_reform_government.gui')
+PANELS = (*CORE_PANELS, 'map_list_panel.gui', 'map_markers.gui', 'transport_planner.gui', 'popups.gui')
 
 def atom(s):
     """Literal values in GUI code: guard against script injection without dropping valid localized names."""
@@ -112,7 +115,9 @@ astra_init = {
         for v in values:
             script+=f"astra_{kind}{v} = {{ scope = none is_valid = {{ {trigger} = {v-1 if kind=='m' else v} }} }}\n"
     update(MOD/'common/scripted_guis/astra.txt',script)
-    for filename in ['eventwindow.gui','politics_panel_reform_government.gui']:
+    for filename in PANELS:
+        if filename not in CORE_PANELS and not (GAME/'gui'/filename).is_file():
+            continue
         # Local temporary patch targets, reset on launch. Never ship game files in the source package.
         dest=MOD/'gui'/filename
         update(dest,(GAME/'gui'/filename).read_text('utf-8-sig'))
@@ -149,16 +154,17 @@ def extract_rows(current,needle):
     rows=[]
     for piece in current.split(needle)[1:]:
         line=piece.split('\n',1)[0].rstrip('\r')
-        if re.match(r'^[A-Z]{3}\|(?:option_help|desk_help)\|',line):
+        field=re.match(r'^[A-Z0-9]{2,4}\|(option_help|desk_help)\|',line)
+        if field:
             hint=piece.split('__AS_END__',1)
             if len(hint)!=2:continue
-            if 'AS_ROW ' in hint[0] or re.search(r'[\r\n]\s*(?:\[\d{2}:\d{2}:\d{2}\]|[A-Z]{3}\|)',hint[0]):continue
-            if line.startswith('option_help|',4):
+            if 'AS_ROW ' in hint[0] or re.search(r'[\r\n]\s*(?:\[\d{2}:\d{2}:\d{2}\]|[A-Z0-9]{2,4}\|)',hint[0]):continue
+            if field[1]=='option_help':
                 suffix='\n…（效果已截断）'
                 line=hint[0] if len(hint[0])<=6000 else hint[0][:6000-len(suffix)]+suffix
             elif len(hint[0])<=6000:
                 line=' '.join(hint[0].splitlines())
-            elif line.startswith(('desk_help|pol_delta|','desk_help|pol_effect|'),4):
+            elif line.startswith(('pol_delta|','pol_effect|'),field.end()):
                 # Very long native law tags can hide a short policy change. Strip formatting after framing.
                 from .journal_desk import plain
                 line=plain(hint[0],6000)
@@ -176,6 +182,7 @@ class Bridge:
         self.save=profile/'save games/autosave.v3'
         self.audit=[]
         self.times=[]
+        self.identity=None
 
     def write(self,body):
         update(self.gui,widget(body))
@@ -200,17 +207,28 @@ class Bridge:
     def run(self,body,guard=PAUSED,delay=.52,timeout=6,report=True,panels=None):
         """A marker in the console history confirms dispatch, never game acceptance."""
         n=stamp()
+        panels=panels or {}
+        if any(name not in PANELS for name in panels):
+            raise ValueError("unsupported game panel")
+        originals={name:(config.GAME/'gui'/name).read_text('utf-8-sig') for name in panels}
+        if self.identity:
+            # Bind paused triggers as well as the batch acknowledgment, including panel callbacks.
+            bound=and_(PAUSED,self.identity)
+            guard=and_(guard,self.identity)
+            body=body.replace(PAUSED,bound)
+            panels={name:src.replace(PAUSED,bound) for name,src in panels.items()}
         start = state('start_'+n,guard,[emit("BEGIN|",atom(n))],.01) if report else ''
         # Console help is local. Printing a sufficiently long result flushes buffered game log lines.
         suffix=';help law;help research;help tax' if report else ''
         done=state('end_'+n,guard,[console('help astra_'+n+suffix)],delay)
         # A seat switch can reorder GUI animations. Give every row its own batch id.
         body=body.replace("MakeScopeFlag(Concatenate('",f"MakeScopeFlag(Concatenate('{n}|")
-        panels = panels or {}
-        try:
+        with ExitStack() as restore:
+            if panels:restore.callback(time.sleep,.25)
+            for name,source in originals.items():
+                restore.callback(update,self.mod/'gui'/name,source)
+            restore.callback(self.park)
             for name,source in panels.items():
-                if name not in ("eventwindow.gui","politics_panel_reform_government.gui"):
-                    raise ValueError("unsupported game panel")
                 # Source is built from this user's installed vanilla GUI, never an agent reply.
                 update(self.mod/'gui'/name,source.replace("MakeScopeFlag(Concatenate('",f"MakeScopeFlag(Concatenate('{n}|"))
             if panels:time.sleep(.20)
@@ -226,11 +244,6 @@ class Bridge:
                     return rows
                 time.sleep(.07)
             raise RuntimeError("The game did not produce a complete report")
-        finally:
-            self.park()
-            for name in panels:
-                update(self.mod/'gui'/name,(config.GAME/'gui'/name).read_text('utf-8-sig'))
-            if panels:time.sleep(.25)
 
     def init(self,year,month,disable=True):
         """Only select countries explicitly registered as agent participants."""
@@ -263,6 +276,8 @@ class Bridge:
         stop_y,stop_m=(y+1,1) if m==12 else (y,m+1)
         n=stamp()
         start=and_(PAUSED,at(y,m))
+        if self.identity:
+            start=and_(start,self.identity)
         end=and_(BASE,'Not(TimeKeeper.IsPaused)',at(stop_y,stop_m))
         code=''
         if watch is not None:
@@ -272,6 +287,12 @@ class Bridge:
             # One pause trigger consumes the latch for all registered queues.
             interrupt=and_(BASE,at(y,m),alarm)
             code=watch(flag)
+            if self.identity:
+                interrupt=and_(interrupt,self.identity)
+                changed=and_(BASE,at(y,m),'Not('+self.identity+')')
+                code+=state('seat_brake_'+n,and_(changed,'Not(TimeKeeper.IsPaused)'),['TimeKeeper.TogglePause'],0)
+                code+=state('seat_stop_'+n,and_(changed,'TimeKeeper.IsPaused'),
+                            [console('help astra_seat_'+n+';help astra_'+n)],0)
             code+=state('brake_'+n,and_(interrupt,'Not(TimeKeeper.IsPaused)'),['TimeKeeper.TogglePause'],0)
             code+=state('notify_'+n,and_(interrupt,'TimeKeeper.IsPaused'),
                         [console('help astra_event_'+n+';help astra_'+n)],0)
@@ -281,6 +302,8 @@ class Bridge:
         try:
             self.write(code)
             seconds=self.wait(n,timeout)
+            if watch is not None and 'help astra_seat_'+n in text(self.hist).splitlines()[-30:]:
+                raise ValueError("走时中席位或国家 ID 改变，已请求暂停。请核对隔离存档，勿沿用旧票")
             if watch is not None and 'help astra_event_'+n in text(self.hist).splitlines()[-30:]:
                 self.park()
                 self.run(state('clear_notice',PAUSED,[f"GetVariableSystem.Clear({atom(flag)})"],.04),

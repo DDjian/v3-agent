@@ -6,6 +6,7 @@ import json
 import time
 
 from . import config as cfg
+from .continuity import diagnose, require_same, roster_guard
 from .director import collect, dispatch_orders, dump, load_seats, record_result, ym
 from .engine import PAUSED, and_, at, emit, stamp, state
 from .eventdesk import create, game_day, read, run_clock
@@ -43,20 +44,44 @@ def baseline():
         raise ValueError("存档已偏离本月起点，请暂停核对")
     turn = Turn.load(copy, options=True)
     verify(turn, info["date"])
+    require_same(info["seats"], turn.seats())
     return turn
 
 
-def check_live(bridge, turn, *, day=None):
+def diagnose_save(name="autosave.v3"):
+    return diagnose(local_save(name), current()["seats"])
+
+
+def _live(bridge, turn, bootstrap):
     y, m = ym(turn.date)
     guard = and_(PAUSED, at(y, m))
-    rows = bridge.run(state("check_player", guard, [
+    identity = None if bootstrap else roster_guard(turn.seats())
+    rows = bridge.run(state("check_player", and_(guard, identity) if identity else guard, [
         emit("player|", "GetPlayer.GetIDString"), emit("tag|", "GetPlayer.GetTagName"),
+        emit("name|", "GetPlayer.GetNameNoFormatting"),
         emit("day|", "TimeKeeper.GetCurrentDate.GetString")], .10), guard, .50)
     values = dict(row.split("|", 1) for row in rows)
-    tag = values["tag"]
-    if (len(rows) != 3 or tag not in cfg.TAGS or values["player"] != str(turn.seats()[tag][0])
-            or game_day(values["day"], y, m) != (day or turn.date)):
-        raise ValueError("游戏当前国家或日期与待办不符，请保持暂停")
+    tag = values.get("tag")
+    if (len(rows) != len(values) or set(values) - {"name"} != {"player", "tag", "day"}
+            or tag not in cfg.TAGS or values["player"] != str(turn.seats()[tag][0])):
+        raise ValueError("游戏席位、国家 ID 或日期与待办不符，请保持暂停并核对存档")
+    values["date"] = game_day(values["day"], y, m)
+    bridge.identity = identity
+    return values
+
+
+def live_today(bridge, turn, tag):
+    values = _live(bridge, turn, False)
+    if values["tag"] != tag:
+        raise ValueError("请在指定席位暂停，禁止跨席读窗")
+    return values
+
+
+def check_live(bridge, turn, *, day=None, bootstrap=False):
+    values = _live(bridge, turn, bootstrap)
+    if values["date"] != (day or turn.date):
+        raise ValueError("游戏日期与待办不符，请保持暂停")
+    return values
 
 
 def initialize(bridge, name):
@@ -72,7 +97,7 @@ def initialize(bridge, name):
         baseline()
         if name != info["save"]:
             raise ValueError("运行目录已绑定其他存档")
-    check_live(bridge, turn)
+    check_live(bridge, turn, bootstrap=True)
     if bridge.init(y, m, disable=True) != {t: row[0] for t, row in turn.seats().items()}:
         raise ValueError("实机国家 ID 与存档不符")
     if any(ai for _, ai in turn.seats().values()):
@@ -96,17 +121,22 @@ def scan(bridge, government=True):
     for tag, seat in seats.items():
         create(path / f"{tag}.json", seat.packet())
     create(path / "referee.json", {tag: asdict(s) for tag, s in seats.items()})
-    create(path / "scan.json", {"government": government, "source_sha256": info["sha256"]})
+    create(path / "scan.json", {"government": government, "source_sha256": info["sha256"],
+                                "seats": turn.seats()})
     dump(cfg.ROOT / "current.json", {**info, "round": path.name})
     print(path)
     return path
 
 
 def history(tag):
+    expected = current()["seats"]
+    if tag not in expected:
+        raise ValueError("不能读取未登记席位记忆")
     completed = sorted((p.parent for p in cfg.RUNS.glob("*/result.json")),
                        key=lambda p: ym(p.name.split("-")[0]))
     rows = []
     for path in completed:
+        require_same(expected, read(path / "result.json")["seats"])
         packet = read(path / f"{tag}.json")
         decision = read(path / f"{tag}.decision.json")
         after = read(path / f"{tag}_after.json")
@@ -149,8 +179,18 @@ def decide_jobs(jobs):
     return vote(decide, jobs, "responses")
 
 
+def check_scan(path):
+    info, scan = current(), read(path / "scan.json")
+    if scan["source_sha256"] != info["sha256"]:
+        raise ValueError("起始存档与选票不匹配")
+    # Earlier scans bind the seats through the verified archive digest alone.
+    require_same(info["seats"], scan.get("seats", info["seats"]))
+
+
 def decide_round(mode, *, vote=None):
     path = active()
+    baseline()
+    check_scan(path)
     if mode == "decide":
         if (path / "submitted.json").exists() or (path / "orders.json").exists():
             raise ValueError("本月已有月令")
@@ -198,8 +238,8 @@ def play(bridge, resume=False):
     orders = read(path / "orders.json")
     seats = load_seats(path)
     selected = validate(seats, orders["picks"], turn.date)
-    scan_info = read(path / "scan.json")
-    if orders["turn"] != path.name or scan_info["source_sha256"] != current()["sha256"]:
+    check_scan(path)
+    if orders["turn"] != path.name:
         raise ValueError("回合或起始存档不匹配")
     for tag, seat in seats.items():
         vote = read(path / f"{tag}.decision.json")
@@ -241,10 +281,15 @@ def play(bridge, resume=False):
         print("已暂停，请执行", "event" if ticket(path).parent.name == "interrupts" else "treaty",
               "并在投票后执行 play --resume")
         return False
-    after = Turn.load(save)
-    verify(after, f"{ny}.{nm}.1")
-    if turn.seats() != after.seats():
-        raise ValueError("存档国家 ID 改变，请核对")
+    try:
+        after = Turn.load(save)
+        verify(after, f"{ny}.{nm}.1")
+        require_same(turn.seats(), after.seats())
+    except ValueError:
+        report = diagnose(save, turn.seats())
+        if report["issues"]:
+            raise ValueError("请暂停核对存档，勿重发。" + "；".join(report["issues"])) from None
+        raise
     cp = {**archive(save, after), "source_sha256": current()["sha256"]}
     create(path / "checkpoint.json", cp)
     record_result(bridge, turn, path, ledger, filename(ny, nm), start)
