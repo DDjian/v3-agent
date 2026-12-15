@@ -61,6 +61,6 @@ python3 v3.py --ssh game-host run --months 1
 - [游戏桥与裁判](docs/bridge.md#ssh)：开局、分步命令、中断续跑与 Linux SSH 主控说明
 - [模型与战报](docs/agent.md)：API 变量、单次全量决策格式与记忆规则
 - [多国模式](docs/multi-agent.md)：`--multi` 同局配置与隔离方式
-- [后续开发计划](NEXT_SESSION.md)：下一阶段实机验证与功能扩展清单
+- [后续开发计划](NEXT_SESSION.md)：单国 Agent 的核心能力补齐与发展水平提升
 
 需自备游戏本体与模型 API；`runtime/` 存放本地存档与配置，已在 `.gitignore` 中排除。
