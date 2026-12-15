@@ -56,6 +56,7 @@ python3 v3.py --ssh game-host run --months 1
 
 ## 文档导航
 
+- [AGENTS.md](AGENTS.md)：面向 AI 编程助手的仓库导航、跑局与扩展指南
 - [支持能力清单](docs/capabilities.md)：已实测、待验证与暂未支持功能一览
 - [游戏桥与裁判](docs/bridge.md#ssh)：开局、分步命令、中断续跑与 Linux SSH 主控说明
 - [模型与战报](docs/agent.md)：API 变量、单次全量决策格式与记忆规则
