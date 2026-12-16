@@ -1,152 +1,328 @@
-# 内阁、模型与战报
+# 内阁 API 与外部接管
+
+`Cabinet` 只读一席当期菜单，`director` 负责扫描、校验、派发和回读。外部 LLM、Python 或自建策略服务可以只靠这两个边界接管决策，不必使用内置的 `coach.decide`、`coach.responses` 或 `v3.py run`。
 
 ## 接口配置
 
-运行 `decide`、`event`、`treaty` 或 `run` 时，在终端配置以下环境变量：
+需要内置模型调用时，为 `decide`、`event`、`treaty` 或 `run` 设置：
 
 | 变量 | 说明 |
 |---|---|
-| `V3_API_URL` | 完整接口地址，如 `https://api.openai.com/v1/responses` 或 `https://api.openai.com/v1/chat/completions`。支持局域网 `http://` 地址。 |
-| `V3_API_MODEL` | 模型标识，需支持 JSON 文本输出。 |
-| `V3_API_KEY` | 接口密钥。 |
-| `V3_API_FORMAT` | 可选。路径以 `/chat/completions` 结尾时自动识别为 `chat`，其余默认 `responses`，也可显式设为 `chat` 或 `responses`。 |
+| `V3_API_URL` | 完整接口地址，例如 Responses 或 Chat Completions 端点；支持局域网 `http://` |
+| `V3_API_MODEL` | 模型标识 |
+| `V3_API_KEY` | 接口密钥 |
+| `V3_API_FORMAT` | 可选：`responses` 或 `chat`；未设置时按 URL 判断 |
 
-使用 [Linux SSH 主控](bridge.md#ssh) 时，只需在 Linux 端设置环境变量：
+外部控制器接管时不必设置这些变量。模型只需要拿到 `<TAG>.json`，返回当期菜单里的整数编号。
 
-```bash
-read -rp 'API 完整地址 ' V3_API_URL
-read -rp '模型标识 ' V3_API_MODEL
-read -rsp 'API 密钥 ' V3_API_KEY && printf '\n'
-export V3_API_URL V3_API_MODEL V3_API_KEY
+<a id="handoff"></a>
+## 只靠 `Cabinet + director` 接管
+
+```text
+director.collect()
+  -> 每席 <TAG>.json（状态 + 当期 actions）
+  -> Cabinet(packet)
+  -> decision / orders
+  -> director.dispatch_orders()
+  -> 新 Bridge 独立 collect() / result.json 回读
 ```
 
-[客户端](../coach/responses.py)使用 Python 标准库非流式请求，支持 Responses（`store=false`）与 Chat Completions 接口，沿用系统代理，429/5xx 自动退避重试。
+1. **扫描**：裁判侧运行 `python -B v3.py scan`，它会调用 `director.collect()`，把每席合法包写到回合目录，并保留隐藏的裁判状态。
+2. **决策**：外部程序读取 `<TAG>.json`，构造 `Cabinet(packet)`，按名称或当前参数找唯一编号，再用 `decision()` 生成选票。不要读取或传入其他席位的私有包。
+3. **写回**：在回合目录写入 `<TAG>.decision.json` 和 `orders.json`。`orders.json` 只含回合名与整数编号：
 
-## 决策与记忆
+   ```json
+   {"turn": "<回合目录名>", "picks": {"GBR": [42, 137]}}
+   ```
 
-- **单次全量决策**：[简报模块](../coach/briefing.py)每回合一次将本国完整面板、公开情报与本期全部可选动作编号（`actions`）提交给内阁，内阁根据[通用国策](../coach/profiles/mandate.md)与国家角色返回 `picks` 及发言、理由、观察点与策略。英、法、普已有[专属角色](../coach/profiles/)，其他国家使用通用内阁角色。
-- **不限下单数量**：月令没有数量上限，支持同月跨州排建、在 `picks` 中重复同一个 `build` 编号排建多级、同月切换多处生产方式及同商品进出口关税并设；非 `build` 编号每项至多选一次，本月到期的单件事件须选择或显式允许到期。标有 `separate_review` 的同键行转交专会。
-- **月中专会**：监控识别新事件或条约草案后，只向当事国投递对应票面（`event_only` 或 `treaty_only`），每张票只选该票 `actions` 中的一项。编号可能不从 1 开始。答复后重查待办，逐件办完才续走。[同键事件和不同发件国的条约草案](bridge.md#inbox-research)已接入，正式月令入口尚待实测。无法唯一定位时停表，其他外交来函尚未接入。
-- **连续记忆**：[记忆模块](../coach/memory.py)自动汇总近 6 个已完成回合（有 `result.json`）的本国指标、策略与政策变化，并按国家严格隔离。国家 ID 或登记席位不符时禁止沿用旧票和历史记忆。[席位诊断](bridge.md#controls)、`queue.json`、`observed.json` 仅供裁判核对，不发给内阁。
+4. **执行**：裁判侧运行 `python -B v3.py play`。核心入口是 `director.dispatch_orders()`：它用 `referee.validate()` 复核编号、同帧互斥、到期事件等隐藏规则，再交给原生命令编译器或 `controls.execute()`。
+5. **回读**：`result.json` 记录执行结果；需要独立证明时，新建 `Bridge` 再调用 `director.collect()`，对比前后席位、日期和公开字段，不把“已点击”当作成功。
 
-<a id="cabinet-api"></a>
-## 内阁 API：合法包 → 地名 → 策略 → 月令
+`Cabinet` 不连接游戏、不联网，也不发命令。它检查的是当期可见菜单；隐藏冲突组、存档日期和游戏身份仍由 `director` 与 `referee` 在提交时复核。
 
-`python v3.py scan` 会把本席的合法包写到 `runtime/rounds/<回合>/<TAG>.json`；`actions` 是当期唯一下令菜单，不必自己记编号。下面 API 都只读这份包。
+### 最小决策代码
 
-### 简报自动带入：atlas 和 strategy_notes
-
-`coach.briefing.decision_view(packet, history)` 是 `coach.decide` 提交给模型的载荷。普通月令在 `brief` / `cabinet_memory` / `plan` / `limits` 之外自动多两块：
-
-- `atlas`：`kind -> 代号 -> [名称, 现代参照, 历史背景]`，只收筛选后 `brief` 里出现的国家、州、海。
-- `strategy_notes`：每个可见动作组一条提示，另可有 `one_level`、`shortages`；数字只取自本期简报。
-
-`event_only` / `treaty_only` 专会不附 `atlas`，`strategy_notes` 只给对应的一句专会提示。两块都是给模型的思考提示，不是硬规则；`modern` 与 `context` 不代表 1836 年主权或本局状态，当前归属和可做动作只看本期 `brief` / `actions`。文案以最新 [coach/strategy.py](../coach/strategy.py) 为准。
-
-### 按中文、英文认地点
-
-`coach.atlas.lookup(query, kind=None)` 按代号、中文名、英文名或别名精确匹配，返回全部候选；没匹配返回 `[]`，重名时全列（不默认取第一条）。`kind` 可为 `country` / `state` / `sea`，`STATE_` 前缀只查 state/sea。
-
-```python
-import json
-from coach.atlas import glossary, lookup
-
-lookup("YORKSHIRE", "state")[0]["key"]    # 'YORKSHIRE'
-lookup("约克郡", "state")[0]["name"]      # '约克郡'
-lookup("低地")                            # LOWLANDS 与 FRENCH_LOW_COUNTRIES 两条
-packet = json.loads(open("examples/1840-03-GBR/GBR.json", encoding="utf-8").read())
-glossary(packet)                          # 仅本期包内出现的 country / state / sea 记录
-```
-
-`modern` 是今天的参照，`context` 是历史背景，都不能替代游戏现状：`PRU` 的参照跨今德国北部、波兰西部和加里宁格勒，但 1836 年并没有今天的德国国界；`LOWLANDS` 是“苏格兰低地”，不是“低地国家”；`lookup("直布罗陀")` 只落到州 `UPPER_ANDALUSIA` 的港口锚点，不等于整个州；`INDIAN_OCEAN_TERRITORY` 是跨西印度洋诸岛的游戏州地区。主权、州主和可选动作永远读本期 `brief` / `actions`。
-
-### 查操作、拼 decision 和 orders
-
-`coach.cabinet.Cabinet(packet)` 只读一个合法包，给出与 `coach.decide` 相同的可见编号检查，并生成 `v3.py play` 接受的 decision。`find` 找不到或匹配多条都抛 `CabinetLookupError`（附候选），不猜。
+下面的写法适用于任意当前包；方括号里的变量应来自本期 `actions()` 结果或当期简报：
 
 ```python
 import json
 from pathlib import Path
+from coach.cabinet import Cabinet, CabinetLookupError
 
-from coach.cabinet import Cabinet
-
-round_dir = Path("examples/1840-03-GBR")   # 真局换成本轮 scan 的 Path("runtime/rounds/<回合>")
-packet = json.loads((round_dir / "GBR.json").read_text(encoding="utf-8"))
+round_dir = Path("runtime/rounds/<turn>")
+packet = json.loads((round_dir / "GBR.json").read_text(encoding="utf-8-sig"))
 c = Cabinet(packet)
 
-c.summary()                            # 动作数、kind/topic 统计
-c.search("食品厂", kind="build")        # 搜中文、英文、原始参数和编号
-c.explain(42)                           # 解释一个编号（公共样例）
-c.build("食品厂", "苏格兰低地")          # 按中文名取唯一编号，样例里也是 42
+# 先看菜单，再按当期实际存在的编号选择
+print(c.summary())
+for item in c.search("食品厂", kind="build", limit=5):
+    # search() 和 actions() 都返回 dict：id / kind / args / action / text / topic
+    print(item["id"], item["topic"], item["args"], item["text"])
 
-picks = [c.build("食品厂", "苏格兰低地")]  # 只选明确意图的食品厂（样例 42），不捎带 309 组阁
-decision = c.decision(picks, line="本月在苏格兰低地续建食品厂。", why="…", watch="…", strategy="…")
-out = Path("preview/cabinet-walkthrough")  # 真局写到 round_dir
-out.mkdir(parents=True, exist_ok=True)
-(out / "GBR.decision.json").write_text(
+# build(building, state=None, levels=None, profit=None)
+# 四个参数可按名称传入；只传当前意图所需字段，唯一匹配才返回编号
+picks = [c.build("食品厂", "苏格兰低地")]
+decision = c.decision(
+    picks,
+    line="本月在苏格兰低地续建食品厂。",
+    why="食品厂是本期明确给出的合法扩建项。",
+    watch="下月核对是否入队开工、就业和利润参考。",
+    strategy="先处理当前瓶颈，再按新一期简报调整。",
+)
+
+(round_dir / "GBR.decision.json").write_text(
     json.dumps(decision, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-(out / "orders.json").write_text(
-    json.dumps({"turn": round_dir.name, "picks": {decision["seat"]: decision["picks"]}},
-               ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+(round_dir / "orders.json").write_text(
+    json.dumps(
+        {"turn": round_dir.name, "picks": {decision["seat"]: decision["picks"]}},
+        ensure_ascii=False, indent=2) + "\n",
+    encoding="utf-8",
+)
 ```
+
+示例使用实际包时，`build()` 在找不到或多条匹配时都会抛出 `CabinetLookupError`，不会替你猜编号。仓库内的[离线游走示例](../examples/cabinet_walkthrough.py)使用公开的 1840 年英国包跑完 `Cabinet → decision → orders`，不连接游戏或网络。
+
+<a id="cabinet-api"></a>
+## `Cabinet` API 速查
+
+`Cabinet(packet)` 提供 **133 个公开方法**，覆盖全部 **119 种 `kind`**。其中 104 个是独立实现（含 4 个布尔包装），29 个是函数别名。除 `decision()`、`check()` 和查询方法外，动作方法都返回本期整数编号；查找失败、参数不合法或匹配不唯一时会抛出异常。
+
+### 查询、匹配与出票
+
+| 方法 | 用途 |
+|---|---|
+| `actions(kind=None, topic=None, query=None, limit=None)` | 列出可见动作，返回 `id/kind/args/action/text/topic` |
+| `search(query, kind=None, topic=None, limit=None)` | 全文搜索，多个词需同时命中 |
+| `summary()` | 席位、日期、总数、`kind` 与 `topic` 统计 |
+| `explain(target)` | 解释编号、原始动作数组、搜索结果或一个 `kind` |
+| `find_all(kind, **params)` | 返回某类动作的全部匹配项 |
+| `find(kind, **params)` | 只返回唯一匹配的编号；零条或多条都抛 `CabinetLookupError` |
+| `check(picks)` | 复核可见编号、重复与到期事件规则 |
+| `decision(picks=(), *, line="", why="", watch="", strategy="")` | 生成与 `v3.py play` 兼容的 decision 字典 |
+
+参数名可用中文或英文别名（例如 `building` / `建筑`、`state` / `州`、`country` / `国家`），具体字段以 `explain(kind)` 的 `fields` 为准。
+
+### 内置核心：32 种 `kind`
+
+| `kind` | 快捷方法 |
+|---|---|
+| `build` | `build(building, state=None, levels=None, profit=None)` |
+| `pm` | `pm(building, state=None, new=None, old=None)` |
+| `improve` | `improve(country)` |
+| `research` | `research(name)` |
+| `priority` | `find("priority", **fields)` |
+| `tariff` / `tax` / `civil` / `milpay` | `find(kind, **fields)` |
+| `law` / `institution` / `reform` / `assign` / `promote` | `find(kind, **fields)` |
+| `damage` / `stop_improve` / `stop_damage` / `increase_relations` / `damage_relations` / `rivalry` / `embargo` | `find(kind, **fields)` |
+| `mobilize` / `demobilize` / `colonize` / `pause_colony` / `resume_colony` | `find(kind, **fields)` |
+| `journal` / `decision` / `event` / `allow_expiry` / `treaty_reply` / `play_stance` | `find(kind, **fields)` |
+
+没有独立快捷方法的 `kind` 仍可用 `find()`、`find_all()` 或直接使用当前编号。
+
+### 经济与内政：20 种插件 `kind`
+
+| `kind` | 方法 |
+|---|---|
+| `queue_move` | `queue_move(position, building_id, move)`；别名 `move_queue` |
+| `queue_index` | `queue_index(position, building_id, index)`；别名 `move_queue_to`、`queue_to` |
+| `queue_cancel` | `queue_cancel(position, building_id)`；别名 `cancel_queue` |
+| `construction_pause` | `pause_construction()`；别名 `construction_pause` |
+| `construction_resume` | `resume_construction()`；别名 `construction_resume` |
+| `auto_expand_on` / `auto_expand_off` | `auto_expand(building_id, enabled=True/False)`；同名布尔包装 |
+| `construction_output_pause` / `construction_output_resume` | `construction_output(building_id, enabled=True/False)` |
+| `downsize` | `downsize(building_id)` |
+| `subsidy_on` / `subsidy_off` | `building_subsidy(building_id, enabled=True/False)`；同名布尔包装 |
+| `pm_reset` | `reset_pm(building_id)` |
+| `consumption_tax` | `consumption_tax(good)` |
+| `research_unlock` / `research_enqueue` / `research_remove` | `unlock_research(category, name)`、`enqueue_research(category, name)`、`remove_research(category, name)`，或 `research_action(action, category, name)`；别名 `research_unlock` / `research_enqueue` / `research_remove` |
+| `institution_stop` | `stop_institution(institution)`；别名 `institution_stop` |
+| `law_stop` | `stop_law(law=None)`；别名 `law_stop` |
+| `incorporate_state` | `incorporate_state(state_id=None, state=None)` |
+
+### 陆军、海军与将领：42 种插件 `kind`
+
+| `kind` | 方法 |
+|---|---|
+| `deploy_front` | `deploy_front(army_id, front_id, fleet_id)`；别名 `deploy` |
+| `deploy_preview` / `deploy_status` | `deploy_preview(army_id, front_id, fleet_id)` / `deploy_status(army_id, front_id=None)` |
+| `disband_formation` | `disband_formation(service, formation_id)` |
+| `mob_all` / `demob_all` | `mobilize_all()` / `demobilize_all()`；别名 `mob_all` / `demob_all` |
+| `mob_option` | `mobilize_option(army_id, group, option)` |
+| `raise_conscripts` / `supply_priority` / `borrow_setting` | 同名方法，参数为 `army_id` 及其目标值 |
+| `commander_recruit` / `commander_assign` / `commander_unassign` / `commander_promote` / `commander_recruit_reserve` | 同名方法；前两项需 `character_id`、`formation_id`、`service`，后三项只需 `character_id` |
+| `unit_type_default` / `unit_group_upgrade` / `unit_type_upgrade` / `unit_type_disband` / `recruit_unit` | 同名方法；按 `army_id`、`group`、`unit_type`、`service` 等字段精确匹配 |
+| `naval_mission_create` / `naval_mission_change` / `naval_mission_stop` / `naval_mission_area` | 同名方法；创建另有别名 `naval_mission` |
+| `ship_queue` / `ship_queue_fleet` | `ship_queue(template, fleet_id=None)`；传入舰队 ID 时选择 `ship_queue_fleet` |
+| `ship_cancel` / `ship_move` | `ship_cancel(index)` / `ship_move(index, move)` |
+| `shipyard_pause` / `shipyard_resume` / `shipyard_supply_level` / `shipyard_default_fleet` / `ship_template_default` | 同名方法；`shipyard_supply_level` 有别名 `shipyard_supply` |
+| `ship_flagship` / `ship_unflagship` / `ship_repair` / `ship_decommission` / `ship_retrofit` / `ship_cancel_retrofit` | 同名方法，或统一用 `ship_action(action, fleet_id, ship)` |
+| `fleet_recall` / `fleet_replace_lost` / `game_speed` | 同名方法 |
+
+### 外交、条约、博弈与集团：14 种插件 `kind`
+
+| `kind` | 方法 |
+|---|---|
+| `treaty_send` | `treaty_send(country, article, side="mutual", *, country_id=None, region=None, title=None)` |
+| `treaty_accept` / `treaty_decline` | `accept_treaty(name, fingerprint=None)` / `decline_treaty(name, fingerprint=None)`，或 `treaty_reply(name, reply="accept", fingerprint=None)`；别名 `reply_treaty` |
+| `play_support_initiator` / `play_support_target` / `play_declare_neutral` / `play_yield` | `support_initiator(...)` / `support_target(...)` / `declare_neutral(...)` / `yield_play(...)`，或 `play_action(action, ...)`；前三项另有与 `kind` 同名的函数别名，`play_yield` 无同名别名 |
+| `wargoal_primary` | `wargoal_primary(name=None, play_fingerprint=None, fingerprint=None)` |
+| `foreign_action` | `foreign_action(type, country=None, *, country_id=None, region=None, title=None)`；别名 `diplomatic_action` |
+| `colony_growth_pause` / `colony_growth_resume` | 同名方法；别名 `pause_colony_growth` / `resume_colony_growth` |
+| `power_bloc_leave` / `power_bloc_kick` / `power_bloc_principle_upgrade` | 同名方法；别名 `leave_bloc` / `kick_member` / `upgrade_bloc_principle` |
+
+### 政务、人物、确认窗与贸易：11 种插件 `kind`
+
+| `kind` | 方法 |
+|---|---|
+| `interest_group_stage` / `interest_group_unstage` / `interest_group_reset` / `interest_group_commit` | 同名方法 |
+| `character_interact` | `character_interact(character_id, index, interaction)` |
+| `decision_take` | `decision_take(name, index=None, asks=None)`；别名 `take_decision` |
+| `journal_button` | `journal_button(name, key=None, instance=None, index=None, asks=None)`；别名 `press_journal` |
+| `trade_subsidy` | `trade_subsidy(good, side, level)` |
+| `confirm_popup_yes` / `confirm_popup_no` | `confirm_popup_yes(description)` / `confirm_popup_no(description)`，或 `confirm_popup(description, accept=True/False)`；别名 `answer_confirmation` |
+| `declare_bankruptcy` | `declare_bankruptcy()` |
+
+### 29 个别名一览
+
+`answer_confirmation=confirm_popup`、`cancel_queue=queue_cancel`、`pause_colony_growth=colony_growth_pause`、`resume_colony_growth=colony_growth_resume`、`construction_pause=pause_construction`、`construction_resume=resume_construction`、`take_decision=decision_take`、`play_declare_neutral=declare_neutral`、`demob_all=demobilize_all`、`mob_all=mobilize_all`、`deploy=deploy_front`、`diplomatic_action=foreign_action`、`research_enqueue=enqueue_research`、`institution_stop=stop_institution`、`press_journal=journal_button`、`kick_member=power_bloc_kick`、`law_stop=stop_law`、`leave_bloc=power_bloc_leave`、`move_queue=queue_move`、`move_queue_to=queue_index`、`queue_to=queue_index`、`naval_mission=naval_mission_create`、`play_support_initiator=support_initiator`、`play_support_target=support_target`、`upgrade_bloc_principle=power_bloc_principle_upgrade`、`research_remove=remove_research`、`reply_treaty=treaty_reply`、`research_unlock=unlock_research`、`shipyard_supply=shipyard_supply_level`。
+
+## 四板块高频代码示例
+
+下面用同一个 `c = Cabinet(packet)`；实际调用前，先用 `actions()` / `find_all()` 确认当期确有对应选项。`Cabinet` 只返回整数编号，`decision()` 才把编号收成票。
+
+### 经济与内政
+
+```python
+# 建设、财政、科研与队列
+build_item = c.actions(kind="build")[0]
+building, state, levels, profit = build_item["args"]
+build_id = c.build(building, state, levels=levels, profit=profit)
+pause_id = c.pause_construction()
+tax_level = c.actions(kind="tax")[0]["args"][0]
+tax_id = c.find("tax", level=tax_level)
+tech_name = c.actions(kind="research")[0]["args"][0]
+tech_id = c.research(tech_name)
+
+# 队列位置和建筑 ID 从当前动作的 args 读取
+queue_item = c.actions(kind="queue_move")[0]
+queue_position, queued_building = queue_item["args"][:2]
+move_id = c.queue_move(queue_position, queued_building, "top")
+
+pm_item = c.actions(kind="pm")[0]
+building, state, _, old_pm, new_pm, _ = pm_item["args"]
+pm_id = c.pm(building, state, new=new_pm)
+target_building_id = c.actions(kind="subsidy_on")[0]["args"][0]
+subsidy_id = c.building_subsidy(target_building_id, enabled=True)
+picks = [build_id, pause_id, tax_id, tech_id, move_id, pm_id, subsidy_id]
+```
+
+### 军事
+
+```python
+# 军团、战线与舰队 ID 从当前 deploy_front 动作的 args 读取
+deploy_item = c.actions(kind="deploy_front")[0]
+army_id, front_id, fleet_id = deploy_item["args"][:3]
+preview_id = c.deploy_preview(army_id, front_id, fleet_id)  # 只读预演
+
+# 同一 army_id 的预演与正式转派互斥，不能同票；不同军团可同票
+deploy_id = c.deploy_front(army_id, front_id, fleet_id)
+
+# 在途查询有自己的一组合法军团/战线，不能从另一项转派动作拼参数
+status_army, status_front = c.actions(kind="deploy_status")[0]["args"][:2]
+status_id = c.deploy_status(status_army, status_front)
+supply_army, supply_level = c.actions(kind="supply_priority")[0]["args"][:2]
+supply_id = c.supply_priority(supply_army, supply_level)
+
+# 舰队与任务的合法组合同样以当期菜单为准
+mission_fleet, mission = c.actions(kind="naval_mission_create")[0]["args"][:2]
+mission_id = c.naval_mission_create(mission_fleet, mission)
+picks = [deploy_id, status_id, supply_id, mission_id]
+```
+
+### 外交
+
+```python
+# 对当期对象执行外交、条约或集团操作；raw 值从 c.actions(...) 的 args 读取
+foreign_item = c.actions(kind="foreign_action")[0]
+foreign_type, target_country, country_id, region, title = foreign_item["args"]
+foreign_id = c.foreign_action(
+    foreign_type, country=target_country, country_id=country_id,
+    region=region, title=title)
+
+treaty_item = c.actions(kind="treaty_send")[0]
+target_country, country_id, region, side, article, title = treaty_item["args"]
+treaty_id = c.treaty_send(
+    target_country, article, side=side, country_id=country_id, region=region, title=title)
+
+reply_item = c.actions(kind="treaty_decline", limit=1)[0]
+reply_id = c.treaty_reply(
+    reply_item["args"][0], "decline", fingerprint=reply_item["args"][1])
+
+stance_item = c.actions(kind="play_support_initiator")[0]
+play_name, initiator, target, play_fp = stance_item["args"][:4]
+stance_id = c.support_initiator(
+    play=play_name, initiator=initiator, target=target, fingerprint=play_fp)
+
+kick_item = c.actions(kind="power_bloc_kick")[0]
+kick_id = c.power_bloc_kick(
+    kick_item["args"][0], member_id=kick_item["args"][1],
+    member_name=kick_item["args"][2])
+picks = [foreign_id, treaty_id, reply_id, stance_id, kick_id]
+```
+
+### 政务与确认窗
+
+```python
+# 人物、决议、日志按钮、贸易补助与确认窗
+person_item = c.actions(kind="character_interact")[0]
+character_id, index, interaction = person_item["args"][:3]
+person_id = c.character_interact(character_id, index, interaction)
+decision_item = c.actions(kind="decision_take")[0]
+decision_name, decision_index, decision_asks = decision_item["args"][:3]
+decision_id = c.decision_take(
+    decision_name, index=decision_index, asks=decision_asks)
+journal_item = c.actions(kind="journal_button")[0]
+journal_key, button_name, instance, button_index = journal_item["args"][:4]
+journal_id = c.journal_button(
+    button_name, key=journal_key, instance=instance, index=button_index)
+subsidy_good, subsidy_side, subsidy_level = c.actions(
+    kind="trade_subsidy")[0]["args"][:3]
+subsidy_id = c.trade_subsidy(subsidy_good, subsidy_side, subsidy_level)
+confirm_description = c.actions(kind="confirm_popup_yes")[0]["args"][0]
+confirm_id = c.confirm_popup(confirm_description, accept=True)
+picks = [person_id, decision_id, journal_id, subsidy_id, confirm_id]
+```
+
+所有示例最后都交给同一条边界：
+
+```python
+bad = c.check(picks)  # 可见菜单与到期规则检查
+decision = c.decision(
+    picks,
+    line="本月按当前合法菜单执行已选政策。",
+    why="编号来自当期扫描，目标与意图一致。",
+    watch="下月回读结算、队列、财政或外交变化。",
+    strategy="先处理眼前瓶颈，再按新一期简报调整。",
+)
+```
+
+## 外部模型与内存边界
+
+- **单次全量**：每回合把本国状态、公开信息和全部合法 `actions` 交给模型。允许同月多次排建同一 `build` 编号；非 `build` 编号不能重复。
+- **逐席隔离**：每席只读自己的 `<TAG>.json`。其他席位的私有简报、存档、隐藏编号和 `referee.json` 不进入模型上下文。
+- **月中专会**：事件或条约来函会把菜单缩成 `event_only` / `treaty_only`，票号可能不从 1 开始。只能选该票面给出的编号。
+- **记忆边界**：内置 [记忆模块](../coach/memory.py)只汇总同一登记席位近 6 个已完成回合；席位、国家 ID 或日期不符时不得沿用旧票。
+- **可选辅助**：`coach.atlas.lookup(query, kind)` 可按中英文认国家、州和海域；`coach.briefing.decision_view(packet, history)` 自动附带 `atlas` 与 `strategy_notes`。这两项是提示，不替代本期 `actions`。
+
+## 战报
+
+离线样例：
 
 ```bash
-python v3.py play
+python -B v3.py demo --out preview
 ```
 
-`decision` 含 `seat/date/provided_ids/picks/chosen/line/why/watch/strategy`，`chosen` 是包内原动作数组。`orders.json` 的 `turn` 必须是回合目录名；多国时每席各写一份 `<TAG>.decision.json`，再把各席 picks 放进同一份 `orders.picks`。`Cabinet` 只做可见编号检查，隐藏互斥组仍由 `bridge/referee.py` 在 `play` 时复核——本地 `check()` 通过不等于能提交。
-
-命令行不手写编号也可用 `build` / `improve` / `research` / `find` 先拿编号，`decide` 打印或写 JSON：
-
-```bash
-python -m coach.cabinet examples/1840-03-GBR/GBR.json summary
-python -m coach.cabinet examples/1840-03-GBR/GBR.json search 食品厂 --kind build
-python -m coach.cabinet examples/1840-03-GBR/GBR.json explain 42
-python -m coach.cabinet examples/1840-03-GBR/GBR.json build 食品厂 苏格兰低地
-python -m coach.cabinet examples/1840-03-GBR/GBR.json find build building=食品厂 state=苏格兰低地
-python -m coach.cabinet examples/1840-03-GBR/GBR.json decide 42 --line "…" --why "…" --watch "…" --strategy "…" --out preview/cabinet-walkthrough/GBR.decision.json
-```
-
-上面代码以公开样例跑通，落盘在 `preview/cabinet-walkthrough`。公开样例票只对应 `examples/1840-03-GBR`，不能复制进实局；实局要先运行 `python v3.py scan` 取得当期包，把 `round_dir` 指向 `runtime/rounds/<回合>` 重走同一流程，decision 与 orders 写回该回合目录后由裁判运行 `python v3.py play`。`python -m coach.cabinet ... decide` 只生成 decision，不写 `orders.json`，要按上面的字典由调用方或示例另写。可直接跑 `python -B examples/cabinet_walkthrough.py --out preview/cabinet-walkthrough` 看完整流程：只用同仓公开的 `examples/1840-03-GBR/GBR.json` 样例包，不读游戏、不联网，也不是实机结果。
-
-示例终端输出（节选）：
-
-```text
-packet: seat=GBR date=1840.3.1 actions=2
-atlas country GBR: 大不列颠 | 今英国（大不列颠及北爱尔兰联合王国）
-atlas 苏格兰低地: LOWLANDS = 苏格兰低地 | 今苏格兰中部偏南，格拉斯哥、爱丁堡一带
-strategy industry: 产业：build 末项是既有建筑每级利润参考（levels 为 0 是新建），不是保证收益；结合 regions 失业、market_orders 的[单价,买单,卖单,短缺标记]与原料供给再扩产。下月复查 site_jobs 实际就业、利润参考与短缺。
-action 42 : 排建苏格兰低地的食品厂（现有 4 级，每级参考利润 807）
-picks: {'GBR': [42]}
-```
-
-### 策略提示里的扩建与约束
-
-`strategy_notes['construction']` 把 `capacity`、`unused`、`queue_weeks` 与 `regions` 的[基建余量, 市场接入%, 失业]放在一起；`one_level` 列出每级新增建造力、满负荷投入和按时价材料。扩建建造部门的好处是直接加建造力、缩短排队周数；是否值得先对照 `construction.one_level` 的“材料费 / 新增建造力”、`unused`、`queue_weeks`、`weeklyDiff` 和 `market_orders`，不必等积压持续才扩——提前为后续项目预留建造能力也是合理策略，缺铁煤木先补原料或换 PM。`shortages` 只在有 `industry_signals` 时出现。提示不硬性排序，下月要复查；细节见[建设调研](#industry-research)。
-
-### 已有实测的样本边界
-
-以下来自前轮英国局和 1837.1.2 同日换国/来函的**私有实验脚本**，不是正式月令，也不是本轮 `coach.*` 代码的实机结果：
-
-- 陆军海运：1836.5.6 从规划器选 149→6 号印度洋领地前线，9.20 `GetCurrentFront` 回读 current=target=6（到达）；同日改派 10 号上安达卢西亚，10.1 仍在途。153→8 号卡纳提克未到（战线中途消失）。到达只认 `GetCurrentFront`，发令或 `IsTraveling` 不算。
-- 殖民：1837.1.2 的 `STATE_FIJI` 原版确认窗同意后新增州 `IsGrowingColony=1`、`IsBeingColonized=0`（进度 14286）；`TogglePauseColonization` 暂停 → `IsColonizationPaused=1` 且进度 -1，恢复 14286。产品 `pause_colony` 按 `IsBeingColonized` 筛会漏这种州。
-- 海军：163 单舰“拦截”建→换→撤 0→1→0，其余舰队不变；曾无 ID guard 误赋 9 舰队后逐支清回。`GetNumSeaRegions=0`，首次派海区失败（nsea 仍 0）：建了任务不等于派到海区。
-- 同键事件：`victoria.1` 4 件并存时先选 position=4 仍 4→0（多窗误选）；未预开窗时 2→1 仅部分成功，正式 referee 仍用 `separate_review` 拦。
-- 条约来函：1837.1.2 同日英国收到 4 封待答草案（3 封调试遗留，1 封 USA 经原版面板 `InformationPanelBar.OpenTreatyDraftPanelForNewDraft` → `TreatyDraft.AddArticle` → `Execute(TreatyDraft.SendProposal)` 发出，英国待答 3→4）。逐封 `Treaty.DeclineTreatyProposal` 后 4→3→2→1→0，在效条约保持 7、待答事件保持 2，结束后 `GetDraftTreaties=0`、`TopFrontend.AccessProposals=0`。仅覆盖单条款的逐封拒绝（#177 部分），未测接受、人情、强制/威胁或复杂条款，也未用 `create_treaty` 绕过。
-- 同日换国：`tag` 往返 GBR→CHI→BRZ→HAI→JAP→PRU→GBR（1837.1.2，未推月）；`GetPlayer.GetTagName/GetIDString/GetNameNoFormatting` 三层可区分。大清「取消鸦片禁令」↔「禁止鸦片贸易」原版按钮往返；巴西「选择性执行禁令」点击生效；海地「单方面取消债务」点击后日志按钮消失。仅证明这些分支（#113/#134/#139/#143 部分）。
-- 同日建造：`arms_industry` 与 `naval_fortification` 实入队并撤销恢复；兵营 5927 的 `pmg_training` 用 `ProductionMethod.GetSwitch(Building.Self)` 切到 `pm_no_organization` 再切回 `pm_general_training`，最终六行集合相等但返回顺序不同（`RESTORED False`）；临时队项 `MoveUp` 3→1、`MoveDown` 回 3；`Country.PauseConstruction/ResumeConstruction`、`Building.PauseConstructionOutput/ResumeConstructionOutput`、`Building.ToggleAutoExpandOn/Off`、`ConstructionQueueElement.CancelConstruction` 均当日往返。
-
-### 裁判专用海运实验 API
-
-[bridge/deployment.py](../bridge/deployment.py) 的 `Deployment(bridge, tag, date)` 只用于裁判侧海运实验，**未接入月令**，`v3.py` 没有对应命令，单测使用脚本化回读：`discover()` 读军团/舰队/战线；`status(army, front=None)` 给 `verdict` 和 `arrived`（只认 `GetCurrentFront == front`）；`preview(...)` 走完选舰队后关闭、不执行 `StartTransport`；`commit(...)` 是唯一会 `Execute(TransportPlannerPopup.StartTransport)` 的方法。本轮只有离线测试，不能写进 `decision.json`。
-
-## 战报查看
-
-执行 `python v3.py demo --out preview` 可生成基于[英国历史摘录](../examples/1840-03-GBR/excerpt.json)的示例战报 `preview/report.md`。
-
-正式对局中，每月结束后会在 `runtime/reports/<回合>/report.md` 自动生成战报；若对某月运行过 `python v3.py verify` 补全存档审计，可用 `python v3.py report <回合目录> --out <输出目录>` 重建含核验细节的战报。能力范围见[支持能力清单](capabilities.md)。
-
-同日同席同键的事件按专会票号展示。即时出队与月末效果分开核，不能逐票归因时保留待核。条约回执另记其余草案是否保留。`terms_check=matched` 只说明当场比对结果，持续履行仍待核。`pending_immediate_effects` 表示一次性后果未核实，混合约还需跟踪持续部分。
+实机月报写入 `runtime/reports/<回合>/report.md`。运行过 `python -B v3.py verify` 后，可用 `python -B v3.py report <回合目录> --out <输出目录>` 重建含前后审计的战报。能力边界见[玩家操作总表](capabilities.md)。
 
 <a id="industry-research"></a>
 ## 建设调研：先找瓶颈，再比较利润

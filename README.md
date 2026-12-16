@@ -8,14 +8,27 @@
 
 ### 当前实机进展
 
-| 模块 | 已接 `kind` | 已实机生效 | 主要已跑通能力与当前限制 |
-|---|---:|---:|---|
-| 经济建造与内政（[`bridge/domestic_controls.py`](bridge/domestic_controls.py)） | 20 | 20 | 建造队列调序/撤单、官建与建筑暂停/恢复、自动扩建、补贴、消费税、降级、吞并州、停立法/机构、科研队列、重置 PM |
-| 军事陆海与将领（[`bridge/military_controls.py`](bridge/military_controls.py)） | 42 | 33 | 动员/复员、征召、兵种招募/升级/解散、将领招募/调任/晋升、派兵上前线（含跨战线转派上船，抵达验证中）、舰队任务建/改/撤、造舰队列/旗舰/改装；**`naval_mission_area`（首次指定海区）受引擎界面限制暂无法打开选区** |
-| 外交、条约与集团（[`bridge/foreign_controls.py`](bridge/foreign_controls.py)） | 14 | 6 | 主动发条约、多封来信逐封拒绝/接受、外交行动（如设为宿敌）、退出国家集团、**踢出集团成员（俄国/普鲁士实测）**；博弈表态/战争目标/殖民增长/原则升级待造条件 |
-| 政务、人物与确认窗（[`bridge/civic_controls.py`](bridge/civic_controls.py)） | 11 | 6 | 人物互动（扶持）、主动决议、日志按钮（大清鸦片禁令开关）、贸易补助、通用二次确认窗自动回答是/否；**逐个利益集团暂存组阁暂未改写草案**（内置 `reform` 整套改组可用），破产待补测 |
+| 板块 | 已接 `kind` | 已实机跑通 | 当前边界 |
+|---|---:|---|---|
+| 经济建造与内政（[`bridge/domestic_controls.py`](bridge/domestic_controls.py)） | 20 | 建造队列调序/撤单、官建与建筑停复产、自动扩建、补贴、消费税、降级、吞并州、停立法/机构、科研队列、重置 PM，20 项均实机生效 | 暂无已确认的执行断点 |
+| 军事陆海与将领（[`bridge/military_controls.py`](bridge/military_controls.py)） | 42 | 动员/复员、征召、兵种与将领、舰队任务、造舰与旗舰、`deploy_preview`/`deploy_front`/`deploy_status`；第 7 陆军已抵达西印度群岛前线，返程已上船 | `naval_mission_area` 的首次海区选择当前打不开；修船、召回、游戏速度等仍待触发或独立回读 |
+| 外交、条约与集团（[`bridge/foreign_controls.py`](bridge/foreign_controls.py)） | 14 | 条约发送与逐封答复、一般外交行动、退集团，以及俄国踢出黑山、普鲁士踢出不来梅 | 博弈表态、战争目标、殖民增长与集团原则升级尚缺可执行条件 |
+| 政务、人物与确认窗（[`bridge/civic_controls.py`](bridge/civic_controls.py)） | 11 | 人物互动、主动决议、日志按钮、贸易补助、通用确认窗答是/否 | 逐个集团暂存组阁当前未改写草案（整套 `reform` 可用）；破产待触发 |
+| 内置核心链路（[`bridge/actions.py`](bridge/actions.py)） | 32 | 14 类建筑扩建、PM、税薪军饷、关税、科研、立法、机构、整套改组、事件、外交与动员 | 与插件共存，统一进入同一份当期菜单 |
 
-> 说明：内置 32 种传统核心操作（扩建 14 类建筑含军工基建、切 PM、税薪关税、科研、立法、机构、整套改组、事件选择/延期、外交与动员等）保留原有调用路径；端到端全板块实机闭环回归正在推进中。
+### 实机闭环与验证
+
+- **1839.1.1 英国局完整闭环**：正式采集得到 **4,031** 个当期选项，其中四大插件贡献 **2,572** 个（domestic 455、military 1,383、foreign 390、civic 344）。`Cabinet` 选出 **5 张跨板块整数票**（薪资、暂停建造、军团补给、转派预演、正式转派），`director` 执行后由新建桥独立重扫回读；薪资、施工暂停、补给优先级与转派在途状态均与选票一致。
+- **`deploy_front` ✅**：第 7 陆军已从印度洋领地前线抵达西印度群岛前线；后续调回印度洋领地时，回读显示已上船。部署预演与在途查询也通过 `Cabinet` 菜单和独立回读核验。
+- **260 项回归**：提供实际英国席位包时，`unittest` 全量 **260 项通过、零跳过**；修复了只读预演与状态查询的缺回执误报，以及即时改薪后沿用旧存档档位的问题。
+
+当前证据区分三类边界：
+
+- **当前交互路径受阻（尚未证实永久不可行）**：组阁草案未改、指定海区打不开。
+- **缺少可用脚本接口**：按州精确分配预备役、自由文本与复杂多步选择器、已结束海战损失列表等。
+- **1.15.3 机制不开放**：旧版手动商路等。
+
+完整清单见[玩家操作总表](docs/capabilities.md#blocked)。
 
 ## 离线演示
 
@@ -83,11 +96,12 @@ python3 v3.py --ssh game-host run --months 1
 - [玩家操作总表](docs/capabilities.md#control-research)按任务列出接入状态、操作入口和回读依据
   - [建设与经济](docs/capabilities.md#economy) · [内政与社会](docs/capabilities.md#domestic) · [外交与战争](docs/capabilities.md#diplomacy) · [陆军与海军](docs/capabilities.md#military) · [裁判与战报](docs/capabilities.md#referee)
 - [游戏桥与裁判](docs/bridge.md#ssh)：开局、分步命令、中断续跑与 Linux SSH 主控说明
+- [controls 扩展注册契约](docs/bridge.md#controls-registry)：扩展操作所需的 `KINDS` / `scan` / `execute` / `group`
 - [席位诊断与暂停预演](docs/bridge.md#controls)提供 `continuity`、`navigation`、`confirmation` 三个 JSON 输出命令
 - [模型与战报](docs/agent.md)：API 变量、单次全量决策格式与记忆规则
-- [内阁 API](docs/agent.md#cabinet-api)：离线认地名、看策略提示、按名字查动作并生成 decision（orders 由调用方或示例写）
+- [内阁 API](docs/agent.md#cabinet-api)：119 种 `kind` / 133 个公开方法速查、四板块示例与 `Cabinet + director` 接管流程
 - [多国模式](docs/multi-agent.md)：`--multi` 同局配置与隔离方式
-- [下一轮交接](NEXT_SESSION.md)列出现有证据、待解问题和获准后的验证顺序
+- [下一轮交接](NEXT_SESSION.md)记录 2B 收口结果与下一阶段两项工作
 
 需自备游戏本体与模型 API；`runtime/` 存放本地存档与配置，已在 `.gitignore` 中排除。
 

@@ -275,6 +275,66 @@ class DispatchWiringTests(unittest.TestCase):
         self.assertEqual(b.bodies, [])
         self.assertEqual(b.selected, [("GBR", 1836, 6)])
 
+    def test_read_only_controls_with_receipts_do_not_warn(self):
+        from io import StringIO
+        choices = [
+            {"kind": "deploy_preview", "args": ["1", "2", "3"]},
+            {"kind": "deploy_status", "args": ["1", "2"]},
+        ]
+        (self.p / "referee.json").write_text(json.dumps(
+            {"GBR": {"tag": "GBR", "date": "1836.6.1", "status": {}, "choices": choices}}),
+            encoding="utf8")
+        self.reply = {"turn": self.p.name, "picks": {"GBR": [1, 2]}}
+        results = [
+            {"kind": "deploy_preview", "called": False, "verified": None, "ready": True},
+            {"kind": "deploy_status", "called": False, "verified": None, "verdict": "arrived"},
+        ]
+        stderr = StringIO()
+        with patch.object(director.controls, "is_custom", return_value=True), \
+                patch.object(director.controls, "execute", side_effect=results), \
+                patch.object(director.sys, "stderr", stderr):
+            ledger = director.dispatch_orders(FakeBridge(), self.turn, self.p, self.reply)
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(ledger["GBR"], [
+            {"choice": ["deploy_preview", "1", "2", "3"], "called": False, "verified": None},
+            {"choice": ["deploy_status", "1", "2"], "called": False, "verified": None},
+        ])
+        rows = json.loads((self.p / "GBR.controls.json").read_text())
+        self.assertTrue(rows[0]["ready"])
+        self.assertEqual(rows[1]["verdict"], "arrived")
+
+    def test_failed_read_only_results_still_warn(self):
+        from io import StringIO
+        choices = [
+            {"kind": "deploy_preview", "args": ["1", "2", "3"]},
+            {"kind": "deploy_status", "args": ["1", "2"]},
+        ]
+        (self.p / "referee.json").write_text(json.dumps(
+            {"GBR": {"tag": "GBR", "date": "1836.6.1", "status": {}, "choices": choices}}),
+            encoding="utf8")
+        self.reply = {"turn": self.p.name, "picks": {"GBR": [1, 2]}}
+        results = [
+            {"kind": "deploy_preview", "called": False, "verified": None, "detail": "denied"},
+            {"kind": "deploy_status", "called": False, "verified": None, "verdict": None},
+        ]
+        stderr = StringIO()
+        with patch.object(director.controls, "is_custom", return_value=True), \
+                patch.object(director.controls, "execute", side_effect=results), \
+                patch.object(director.sys, "stderr", stderr):
+            director.dispatch_orders(FakeBridge(), self.turn, self.p, self.reply)
+        self.assertIn("deploy_preview", stderr.getvalue())
+        self.assertIn("deploy_status", stderr.getvalue())
+
+    def test_command_without_receipt_still_warns(self):
+        from io import StringIO
+        stderr = StringIO()
+        result = {"kind": "construction_pause", "called": False, "verified": None,
+                  "ready": True, "verdict": "arrived"}
+        with patch.object(director.controls, "execute", return_value=result), \
+                patch.object(director.sys, "stderr", stderr):
+            director.dispatch_orders(FakeBridge(), self.turn, self.p, self.reply)
+        self.assertIn("construction_pause", stderr.getvalue())
+
     def test_missing_control_receipt_fails_audit(self):
         dispatch = {"GBR": [{"choice": ["construction_pause"], "called": True, "verified": True}]}
         rows = [{"index": 0, "kind": "construction_pause", "args": [], "called": True,

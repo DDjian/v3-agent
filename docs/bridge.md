@@ -1,118 +1,240 @@
 # 游戏桥与裁判
 
-[Windows 快速开始](../README.md) · [SSH 主控](#ssh) · [模型配置](agent.md) · [多国模式](multi-agent.md) · [席位诊断与暂停预演](#controls) · [派遣](#front-research) · [海区](#sea-province) · [事件和来函](#inbox-research) · [确认窗](#confirmation-research)
+[Windows 快速开始](../README.md) · [Linux 主控](#ssh) · [内阁 API](agent.md#cabinet-api) · [多国模式](multi-agent.md) · [诊断与预演](#controls) · [插件注册契约](#controls-registry) · [战线调研](#front-research) · [海区](#sea-province) · [事件和来函](#inbox-research) · [确认窗](#confirmation-research)
 
 ## Windows 桌面开局
 
-退出游戏后，在 Windows 桌面 PowerShell 进入仓库根目录运行（基于 1.15.3 简体中文版开发）：
+退出游戏后，在 Windows 桌面 PowerShell 进入仓库目录：
 
 ```powershell
-python v3.py demo --out preview
-python v3.py setup --game 'D:\Games\Victoria 3' --seat GBR
-python v3.py start
+python -B v3.py demo --out preview
+python -B v3.py setup --game 'D:\Games\Victoria 3' --seat GBR
+python -B v3.py start
 ```
 
-- `setup` 从安装目录提取游戏表与本地化索引，在 `runtime/` 下建立 Astra Cabinet mod，使用独立配置目录与个人存档隔离。若要同时维护多局，为各命令统一传入 `--runtime .\runtime-fra` 即可。
-- `start` 在桌面以窗口、调试与文件热重载模式拉起游戏；加 `--continue` 可续玩该配置的上次存档。确认游戏已加载 **Astra Cabinet**。
-- 新建简体中文、单机、非铁人局，选择登记的国家，开启本地每月自动保存。在月初 1 日暂停，在 `runtime\profile\save games` 下另存未压缩文本档 `opening.v3`，执行：
+- `setup` 从游戏安装目录提取表与本地化索引，在 `runtime/` 建立隔离的运行配置与模组。多局可统一传入 `--runtime` 使用不同目录。
+- `start` 在桌面会话启动游戏并启用脚本桥；确认游戏已加载 Astra Cabinet。
+- 新建简体中文、单机、非铁人局，开启本地每月自动保存。在月初 1 日暂停，于隔离配置的 `save games` 中另存未压缩文本档 `opening.v3`。
 
 ```powershell
-python v3.py init --save opening.v3
+python -B v3.py init --save opening.v3
 ```
 
-`--save` 默认读取 `autosave.v3`。`init` 只登记席位并关闭所选国家的原生 AI，游戏日期不变。若首次登记提示需要新档，保持暂停在游戏内同日另存一个新档再 `init --save 新档名.v3`，或等游戏走到下月自动存档后再登记。
+`init` 登记席位并关闭所登记国家的原生 AI，不推进日期。若首次登记要求关闭 AI 后重新存档，保持暂停，在游戏内同日另存一个新档后再登记。
 
-## 自动推进与分步调试
+## 回合推进与边界
 
-先[配置模型环境变量](agent.md)。日常直接用 `run` 连续推进：
+日常连续跑局：
 
 ```powershell
-python v3.py run --months 1
+python -B v3.py run --months 1
 ```
 
-`run` 自动完成扫描、投票、派发，遇监控识别出的新事件或条约来函自动停表投票并续跑，跨月后暂停在下月 1 日。推进期间不要手动走时、切国或读档。
-
-如需逐步检查，可拆成三条命令：
+`run` 自动完成扫描、模型投票、派发与跨月停表。分步使用时：
 
 ```powershell
-python v3.py scan
-python v3.py decide
-python v3.py play
+python -B v3.py scan
+python -B v3.py decide
+python -B v3.py play
 ```
 
-1. `scan` 扫描当前状态与全部可选动作（默认含组阁预演，加 `--no-government` 可跳过），输出 `runtime\rounds\<回合>\<TAG>.json`。
-2. `decide` 调用模型生成 `<TAG>.decision.json` 与 `orders.json`。
-3. `play` 写入 `submitted.json` 并派发命令、推进时间。若因月中待办暂停，按提示执行一次投票后再 `--resume`：
+1. `scan` 读取实时面板与菜单，写出 `runtime/rounds/<回合>/<TAG>.json`。每席一份，包含本席状态、游戏内公开信息和当期可见动作。
+2. `decide` 或外部 [Cabinet API](agent.md#cabinet-api) 只能从当期 `actions` 返回整数编号，生成 `<TAG>.decision.json` 和 `orders.json`。
+3. `play` 校验日期、席位、编号、同帧互斥与到期事件，再串行派发。月中事件或条约来函会停表；处理对应专会后以 `play --resume` 续跑。
 
-| 待办 | 投票 | 继续推进 |
-|---|---|---|
-| 事件 | `python v3.py event` | `python v3.py play --resume` |
-| 条约来函 | `python v3.py treaty` | `python v3.py play --resume` |
+模型的权限边界很窄：只能返回现有编号，不能提供国家标签、游戏对象、脚本原文或任意命令。存档、桥对象、隐藏冲突组和实际执行只留在裁判侧。`director.dispatch_orders()` 在写入 `submitted.json` 之前完成校验，派发后由独立回读或月档核验确认结果。
 
-异常中断后先确认已暂停。若有 `issued.json` 却无 `receipt.json`，先核现场待办、派发记录和实际效果，不重发原票。残留的 `referee.lock` 会自动清理，解锁只说明可以重新访问。
+推进期间不要手动走时、切国或读档。若出现 `issued.json` 而无 `receipt.json`，先停表核对待办、派发记录和现场效果，不重发原票。
 
 <a id="controls"></a>
-## 席位诊断与暂停预演
+## 诊断与只读预演
 
-三个命令都在标准输出返回 JSON，可用 `--runtime` 选运行目录，也可在子命令前加 `--ssh game-host`。输出供裁判查看，不投给模型。三个入口均只做过离线测试，**实机预演须先获准**。
+三个命令都向标准输出返回 JSON，并在 `--runtime` 指定的隔离目录工作。它们本身不提交军令，也不能代替执行后的状态回读。
 
-**离线核对已登记的隔离档。** `continuity` 默认读 `autosave.v3`，也可指定隔离配置下的文本档文件名。不要求游戏运行，不改存档、登记或记忆。
+| 命令 | 用途 | 实机检查 |
+|---|---|---|
+| `python -B v3.py continuity` | 检查登记席位、国家 ID 与原生 AI 关闭状态 | 不要求游戏运行，不改存档 |
+| `python -B v3.py navigation` | 读取编制、舰队、战线与可选路线，报告 `restored` | `--army ID [--front ID]`、`--fleet ID --sea KEY`、`--planner` 只做预演 |
+| `python -B v3.py confirmation` | 读取当前确认窗、必选框与命令绑定 | 日志专窗需同时提供 `--journal`、`--instance`、`--index`、`--name`；绑定不明时不回答 |
 
-```powershell
-python v3.py continuity
-python v3.py continuity --save opening.v3
-```
-
-查看 `ok` 和 `issues`，对照 `seats` 中的登记 ID、现代码和同代码对应 ID，再看 `players` 与关闭原生 AI 的 `disabled` 名单。多条玩家记录、改代码、换 ID 或并席疑点需要人工核对。该诊断只核身份，不能代替月档审计；换国诊断只报告差异，不会自动重绑或迁移旧票与记忆，正式流程还会复核起点存档摘要和登记身份。
-
-**在当前玩家席位暂停后预演。** 以下命令会使用裁判锁、版本检查和 GUI 热重载。单国默认本席，多国须加 `--seat TAG`，不自动切席。数字、日志键和文字都是示例，须换成本席当前对象。每次只运行所需的一行。
-
-```powershell
-python v3.py navigation
-python v3.py navigation --army 7
-python v3.py navigation --army 7 --front 9
-python v3.py navigation --planner
-python v3.py navigation --fleet 8 --sea STATE_NORTH_SEA
-python v3.py confirmation
-python v3.py confirmation --journal je_example --instance 12 --index 0 --name '按钮原名'
-```
-
-- [编制与路线](../bridge/navigation.py)无参数列 `before.units` 和 `before.fronts`。选军或选舰要求没有现成选择、勾选和地图交互；军团须已动员且可派遣，舰队须无现有任务。`--army` 附 `--front` 核对战线 ID、原版命令、三类列表行和地图标记，区分直达、海运、不可达与冲突；`--fleet ID --sea STATE_KEY` 对照只勾选、只选中及两者兼有时的任务候选。预演只做临时选择并复核 `restored`，不提交军令；即使 `route.direct_preview=true` 也没有派遣。海区缺运行时省份时报告 `gap`。`--planner` 仅读取已经打开的海运窗，不能根据同名目标证明战线 ID。
-- [确认窗](../bridge/confirmation.py)无参数读当前普通确认窗，输出 `description`、`required`、`checked`、`checkbox_text`、`can_confirm`。带齐四个日志参数时，按日志键、实例号、按钮下标和名称核实需确认的手动按钮（`buttons[name].reason` 为“需要手动确认”），请求本票专窗并复核原命令说明。四项取自本月 `<回合>/<TAG>.json` 的 `own.journal_details`：`--journal` 是 `journal_details` 的键，`--instance` 是 `journal_details[key].instance`，`--index` 是 `journal_details[key].buttons[name].index`，`--name` 是 `buttons` 下的按钮原名；重名或缺少 `index` 时不要猜。两种情况均不勾选、不答复、不执行原命令，返回 `command_bound=false`；即使说明相同也不能证明窗口与原命令实例绑定。请求专窗可能留下待答窗口，继续前先核现场。
+`navigation` 的“选中”与“勾选”分开核验。`--planner` 只读取已经打开的海运规划器，不凭同名标题推断战线 ID。`confirmation` 只有在命令、窗口实例和目标仍匹配时才可进入回答步骤；说明相同不足以证明绑定。
 
 ## 存档、审计与战报
 
-每月完成后，`runtime\evidence\` 保存月初档副本，`runtime\rounds\<回合>\` 保存投票、派发、中断票据与回读摘要，`runtime\reports\<回合>\report.md` 自动生成。
+每月完成后会生成：
 
-如需对已完成回合逐条核对前后存档变化，可按需运行 `verify` 生成 `save-audit.json`，再重建战报：
+- `runtime/evidence/`：月初隔离存档副本；
+- `runtime/rounds/<回合>/`：每席包、选票、派发回执、专会票据与回读摘要；
+- `runtime/reports/<回合>/report.md`：默认战报。
+
+按需补做逐项存档审计并重建报告：
 
 ```powershell
-python v3.py verify
-$round = Read-Host 'rounds 下的回合目录名'
-python v3.py report ".\runtime\rounds\$round" --out ".\runtime\reports\$round"
+python -B v3.py verify
+python -B v3.py report ".\runtime\rounds\<回合>" --out ".\runtime\reports\<回合>"
 ```
+
+`verified=true` 只表示本次回读确认了对应事实。“命令已点击”“对象已创建”或“存档日期已推进”都不能替代结果核验。
+
+<a id="controls-registry"></a>
+## `controls` 插件注册契约
+
+扩展操作统一进入 [`bridge/controls.py`](../bridge/controls.py) 的注册器。注册器当前按固定顺序发现四组模块：
+
+```python
+GROUPS = ("domestic", "military", "foreign", "civic")
+```
+
+对应文件必须命名为 `<group>_controls.py`，即：
+
+- `bridge/domestic_controls.py`
+- `bridge/military_controls.py`
+- `bridge/foreign_controls.py`
+- `bridge/civic_controls.py`
+
+注册器在导入时检查模块是否存在。未写的模块会被跳过，已存在模块的导入错误不会被吞掉；因此新组应先在自己的模块里通过测试，再让 `GROUPS` 发现它。
+
+每个组模块导出四项契约：
+
+```python
+from collections.abc import Hashable
+
+KINDS: set[str] | frozenset[str]
+
+def scan(bridge, turn, seat) -> None: ...
+
+def execute(bridge, tag, date, action) -> dict: ...
+
+def group(action) -> Hashable | None: ...
+```
+
+### `KINDS`
+
+`KINDS` 是该模块拥有的操作类型集合。注册器会把四组并成总集合供 `controls.is_custom(kind)` 判断：
+
+- `scan()` 只允许追加 `KINDS` 内的动作；
+- `execute()` 必须能处理 `KINDS` 内的每一个类型；
+- 一个 `kind` 只归属一个模块，避免“扫描由 A 给出、执行被 B 抢先处理”；
+- 新增 `kind` 时同步补充 `coach/cabinet.py` 的字段映射、显示文案与测试，才能让 `Cabinet.find()`、`explain()` 和中文检索同样可用。
+
+当前 87 个插件类型分布为：domestic 20、military 42、foreign 14、civic 11。
+
+### `scan(bridge, turn, seat)`
+
+`scan` 在裁判侧收集完核心菜单后由 `director.collect()` 调用。它必须原地修改：
+
+- `seat.choices`：追加 `bridge.actions.Action(kind, args_tuple)`；
+- `seat.status`：写入本模块给模型看的当期状态与摘要。
+
+要求：
+
+1. **只读游戏状态**：不能在这里点击、执行或修改游戏状态；只允许通过桥读取并解析结果。
+2. **只列当前可执行项**：每个动作都要带执行前身份校验；不能根据历史列表、同名文本或固定 ID 猜选项。
+3. **绑定席与日期**：读取按 `seat.tag` 与 `turn.date` 加门，防止换席或跨日污染。
+4. **参数可重现**：`args` 保存稳定 ID、枚举值或扫描得到的纯值，不保存展示名作为唯一身份；`Action.args` 必须是 tuple。
+5. **不制造重复项**：相同 `kind` 与 `args` 不能重复追加。全部模块扫描完成后，注册器会检查 `seat.choices` 无重复，发现歧义直接抛错。
+6. **状态可序列化**：`seat.status` 只放 JSON 可序列化的摘要，不把私有对象或不可见字段塞进包。
+
+### `execute(bridge, tag, date, action)`
+
+`director.dispatch_orders()` 在票面校验通过后调用 `controls.execute()`。`action` 是 `bridge.actions.Action`，带有 `action.kind` 与 `action.args`。
+
+执行器必须：
+
+1. **再次核对身份**：重新校验日期、席位、目标存在性、当前状态与 `IsValid`。对象已消失或目标变化时，不发原命令。
+2. **避免重复下令**：执行前检查条件，执行后记录调用回执。需要确认窗时，确认窗必须与同一条命令、同一目标和同一说明绑定。
+3. **返回可序列化字典**：裁判读取 `called` 和 `verified`，并自动记录 `kind`、`args` 和票序。建议附上 `before`、`after` 等回读证据。
+4. **区分三类结果**：
+   - `called=true`：观察到原生执行成功标记；
+   - `verified=true`：读出目标状态确实改变；
+   - `called=false` / `verified=false` / `verified=None`：未调用、回读不符或暂时无法判定。
+
+`director` 把 `called` 与 `verified` 写入 `dispatch.json` 和 `<TAG>.controls.json`。当前只有返回 `ready` 字段的 `deploy_preview` 和返回非空 `verdict` 的 `deploy_status` 会跳过缺回执告警。新增只读动作若返回 `called=false`，需在 `dispatch_orders()` 中明确如何识别其回执，并补测试。
+
+示例返回：
+
+```python
+return {
+    "kind": "my_action",
+    "called": called,
+    "verified": verified,
+    "before": {"enabled": before},
+    "after": {"enabled": after},
+}
+```
+
+### `group(action)`
+
+`group()` 定义**同一帧内物理互斥**的冲突键：
+
+- 返回可哈希、稳定的键（如 `("my_action", target_id)`），会让同一批准票中的两个动作在 `referee.Seat.select()` 被拒绝；
+- 返回 `None` 表示该动作可以与其他动作共存（例如只读查询）；
+- 键必须包含目标 ID，不能用展示名；不同目标不应误用同一个键；
+- 同一个动作的“只读预演”和“正式提交”若共享目标且不能同票选择，应返回同一键。
+
+`group()` 不负责执行顺序或事务回滚；它只阻止同一帧中会互相覆盖的命令。
+
+### 最小模块骨架
+
+以下文件只有接入结构，不能直接当作可运行插件；`scan` 和 `execute` 需补上本游戏的读取、门控与回读函数：
+
+```python
+"""bridge/example_controls.py — 需把 example 加入 GROUPS 才会被加载。"""
+
+from .actions import Action
+
+KINDS = frozenset({"example_action"})
+
+
+def scan(bridge, turn, seat):
+    # 读取当前席状态，只追加本席当前合法动作
+    if can_example(bridge, seat.tag, turn.date):
+        seat.choices.append(Action("example_action", ("target-1",)))
+        seat.status["example_control"] = {"available": 1}
+
+
+def execute(bridge, tag, date, action):
+    # 重新核对目标身份，发出一次原生命令，再读回结果
+    before = read_example(bridge, tag, date, action.args[0])
+    called = issue_once(bridge, tag, date, action.args[0])
+    after = read_example(bridge, tag, date, action.args[0])
+    return {
+        "kind": action.kind,
+        "called": called,
+        "verified": called and before != after,
+        "before": before,
+        "after": after,
+    }
+
+
+def group(action):
+    return ("example_action", action.args[0]) if action.args else None
+```
+
+### 接入检查清单
+
+- [ ] `KINDS` 覆盖本模块 `scan()` 会产生的全部类型，且 `execute()` 能处理每个类型；
+- [ ] 不与其他模块重复拥有同一个 `kind`；
+- [ ] `scan()` 只读、按席与日期加门、只输出当前合法项；
+- [ ] `execute()` 重查目标、最多执行一次、真实回读并返回 `called` / `verified`；
+- [ ] `group()` 只挡同一帧冲突，目标键使用数值或稳定 ID；
+- [ ] 同步 `Cabinet` 字段和文案，并补充离线单测与 `Action.group()` 冲突测试。
 
 <a id="ssh"></a>
-## 可选：Linux 主控 + Windows 游戏 PC
+## 可选：Linux 主控 + Windows 游戏端
 
-两端保持同版代码、Python 3.12，PC 端开启 OpenSSH Server 且主控可用 `ssh game-host` 免密登录。如果 PC 仓库不在登录目录下的 `v3-agent` 或解释器不在 PATH，可在主控设置环境变量（或直接传 `--remote-dir` / `--remote-python`）：
+两端保持同一版本代码与 Python 3.12。游戏端开放 OpenSSH，主控端可用 `ssh game-host` 免密登录；如安装目录或解释器不在默认位置，可设置 `V3_REMOTE_DIR`、`V3_REMOTE_PYTHON`。
 
-```bash
-export V3_REMOTE_DIR='D:\Projects\v3-agent'
-export V3_REMOTE_PYTHON='C:\Python312\python.exe'
-```
+1. 在主控端初始化：`python3 -B v3.py --ssh game-host setup --game 'D:\Games\Victoria 3' --seat GBR`
+2. 在 Windows 桌面启动游戏：`python -B v3.py start`
+3. 在主控端执行：`python3 -B v3.py --ssh game-host init --save opening.v3 && python3 -B v3.py --ssh game-host run --months 1`
 
-基本流程：
-1. 在 Linux 初始化：`python3 v3.py --ssh game-host setup --game 'D:\Games\Victoria 3' --seat GBR`
-2. 回到 Windows 桌面 PowerShell 拉起游戏 GUI：`python v3.py start`（游戏窗口须在桌面会话启动）
-3. 回到 Linux 配置模型并推进：`python3 v3.py --ssh game-host init --save opening.v3 && python3 v3.py --ssh game-host run --months 1`
-
-每次远程命令只建立一次 `ssh -T` 连接：PC 负责游戏桥、存档与锁文件，模型请求在 Linux 端发出，API 密钥只需配在 Linux 端。
+每条远程命令只建立一次 `ssh -T` 连接；游戏桥和存档留在游戏端，模型请求在主控端发出。游戏窗口必须在桌面交互会话启动，不能从纯远程会话直接拉起。
 
 <a id="front-research"></a>
-## 战线派遣调研（1.15.3，已接预演，未接派遣）
+## 战线派遣调研（1.15.3，已接预演与派遣）
 
-**先验证选中一支本国陆军后，能否对指定战线直接预演原版命令。** 旧局已验证读数、动员和复员。1839 年 1 月英国有两场战争，其中一场已无战线，地中海军团仍驻南欧总部。没有派遣成功的回执。`assign` 只调任将领。`navigation --army ID [--front ID]` 只做暂停预演，不发送军令。
+`deploy_preview`、`deploy_front` 与 `deploy_status` 已接入当期菜单，由裁判复核日期、席位、军团、战线和运输舰队后执行。1839.1.1 英国局的 5 票实机闭环同时选择了不同军团的预演与正式转派：两项各自执行，正式转派经独立回读进入在途。同一 `army_id` 的预演与正式转派共享冲突组，不能同票；不同军团可以同票。第 7 陆军也从印度洋领地抵达西印度群岛前线并被回读确认，返程状态已上船。到达只认目标战线的 `GetCurrentFront`，发令或 `IsTraveling` 只证明已指派或在途。
 
 ### 原版提供了哪些入口
 
@@ -137,11 +259,11 @@ export V3_REMOTE_PYTHON='C:\Python312\python.exe'
 [官方日志 #191](https://store.steampowered.com/news/app/529340/view/703281660030877912)说明分批海运抵达后会重组，取消时留下的部队返回总部。[1.15 正式版 #196](https://store.steampowered.com/news/app/529340/view/680766201707627231)还修正了运输中断与舰队改令。战报应对照出发前、抵达重组后或取消回营后的编制、兵力、驻地与舰队去向。单次登舰或一批抵达不能代表全军到位。
 
 <a id="sea-province"></a>
-### 首次派舰为什么还缺一步
+### 首次派舰的当前卡点
 
 **静态地图能定位海区。** `map_data/state_regions/99_seas.txt` 中 106 个海区各有唯一省份，北海和英吉利海峡分别是 `3027 → x14FAFA`、`3028 → x15C8C8`（115–126 行）。`gui/sea_region_panel.gui:18` 能读当前面板的 `AccessProvince`，实际命令要的是 `Province` 对象。`OpenSeaRegionPanel` 本身已需省份，`GetNavalMissionSeaRegions` 返回海区，`SeaNodeMarker.SelectInteractionClick` 依赖已激活的交互，三者都不能按任意海区直接取省份。
 
-`navigation --fleet ID --sea STATE_KEY` 在运行时能取到 `SeaNodeMarker.GetProvince` 时，对照只勾选、只选中、两者兼有时的任务候选；取不到就报告 `gap`，仍未接实际派舰。
+`navigation --fleet ID --sea STATE_KEY` 在运行时能取到 `SeaNodeMarker.GetProvince` 时，对照只勾选、只选中、两者兼有时的任务候选；取不到就报告 `gap`。`naval_mission_area` 已接入当期菜单与执行器，但当前实机仍卡在激活海区交互、取得 `Province` 并选中目标海区；任务海区数仍为 0，未证实永久不可行。
 
 - **先用已有对象。** 本方舰队 `GetCurrentSeaNode/GetTargetSeaNode`、已参战的 `War.GetInvasions → Invasion.GetSeaNode`、`NavalBattle.GetProvince` 和 `Market.GetStraits → Strait.GetFirstSeaNode/GetSecondSeaNode` 可提供局部省份。分别核 `Province.GetStateRegion.GetID`、`GetID` 和 `GetIndex`，三者不能互换。
 - **缺少现成对象时，先研究不写存档的路径。** 仿照 [actions.py](../bridge/actions.py) 的 `GetStateRegion`，按 `STATE_NORTH_SEA` 或 `STATE_ENGLISH_CHANNEL` 查 `IsValid/GetID`。若标记尚未出现，可尝试用 `StateRegion.PanCamera` 移动视角，再到 `gui/map_markers.gui:3–13,273–295` 的 `SeaNodeMarker/SeaNodeMovementMarker` 上下文读省份，核所属海区。按键取海区、移镜后生成目标标记这两步都未证实。
@@ -175,23 +297,23 @@ export V3_REMOTE_PYTHON='C:\Python312\python.exe'
 
 **最短验证路径。** 要精确控制一军一线，先做下面原版步骤 1–2，直接从已有战线对象预演命令。若单独验证脚本传参，可另建无效果的 scripted GUI，以玩家国家为根，分别用 `AddScope` 传军团和战线，在 `saved_scopes` 声明两者。用 `is_valid` 检查军团归属及目标是否属于本国参战的战争，界面只读 `IsValid`。用本国军团和本国参战战争中的唯一目标做正例，省略目标做反例，核对两次判定与错误日志，均不调用效果。即使传参成功，仍需原版步骤 3 的通行与海运对照。原生命令拒绝或条件不明时，不用脚本效果补发。
 
-### 分步实验与通过条件（须先获准）
+### 分步实验与通过条件
 
 1. **只选军再取消。** 在暂停的隔离局中记录日期、席位和待办。起始无选军、无地图交互。按 `Country.GetMilitaryFormationsArmy` 中的 ID 选择已动员、空闲且 `CanDeployToFront` 的一支陆军。下一批次要求 `GetNumSelectedFormations` 为 1，`GetSelectedFormation` 的 ID、所属国及 `IsSelected` 均匹配。只对本次选中的对象调用 `Deselect`，确认恢复零选中。取消选择不会撤回已发军令。
-2. **只读对照两条路径。** 重新选军，沿 [front_desk.py](../bridge/front_desk.py) 的 `Country.AccessWars → War.AccessFronts` 核对参战身份、双方 ID、开战日及 `Front.GetID`。逐线读命令的 `IsValid`、`ShouldAskConfirmation` 和 `GetDesc`。另按 `gui/military_formation_panel.gui:7079–7080` 试开 `OnDeployToFrontClicked`，复核选择未变。按 `gui/map_list_panel.gui:3526–3660` 的 `MapListOption.GetFrontData.GetFront` 匹配唯一行，记录 `CanClick` 及 `GetMilitaryFormationData` 下的 `CanTravelTo`、`RequiresNavalTransport`，可达时再读 `GetTravelDays`。不要调用可能下令的 `OnClick`。[engine.py](../bridge/engine.py) 已支持在隔离模组内临时替换列表、地图标记和海运规划器模板，批次结束恢复。热重载和路线读数仍待实机验证。
+2. **只读对照两条路径。** 重新选军，沿 [front_desk.py](../bridge/front_desk.py) 的 `Country.AccessWars → War.AccessFronts` 核对参战身份、双方 ID、开战日及 `Front.GetID`。逐线读命令的 `IsValid`、`ShouldAskConfirmation` 和 `GetDesc`。另按 `gui/military_formation_panel.gui:7079–7080` 试开 `OnDeployToFrontClicked`，复核选择未变。按 `gui/map_list_panel.gui:3526–3660` 的 `MapListOption.GetFrontData.GetFront` 匹配唯一行，记录 `CanClick` 及 `GetMilitaryFormationData` 下的 `CanTravelTo`、`RequiresNavalTransport`，可达时再读 `GetTravelDays`。不要调用可能下令的 `OnClick`。[engine.py](../bridge/engine.py) 已支持在隔离模组内临时替换列表、地图标记和海运规划器模板，批次结束恢复。
 3. **验证直达条件。** 在运行时模组的 `map_markers.gui` 副本中只记录匹配战线 ID 的标记，用陆路可达、不可达、需海运三类样本对照 `CanDeploySelectedFormationsToFront` 和 `RequiresNavalTransportForSelectedFormations`。未证明命令能独立区分三者前，保留逐行核验。选项总数、战线名称和单独的 `IsValid` 都不足以放行。海运弹窗没有可独立复核的目标战线 ID，单列待研。
-4. **实际提交尚未接入。** [预演命令](#controls)不会发令。下述步骤须另行实现并获准。 仅在独立测试局复核同日、同席、同军、同战线、可直达且无需确认后，对唯一匹配项调用一次 `Execute(Front.GetDeploySelectedFormationsCommand)`。按军团 ID 读 `GetTargetFront` 与 `IsTraveling`，目标吻合只记已指派，`GetCurrentFront` 匹配才记抵达。战线消失或回执缺失记未知，不盲重发。每次实验结束只清理本次交互，按原版列表关闭顺序调用 `MapListPanelManager.CloseCurrentPanel` 和 `ResetActiveMapInteraction`（`gui/map_list_panel.gui:370–381`），再核对选军、日期、席位、待办和新增错误。
+4. **当前提交与回读。** [预演命令](#controls)不会发令。`deploy_front` 只在同日、同席、同军团、同战线且运输舰队仍匹配后执行一次；按军团 ID 读 `GetTargetFront` 与 `IsTraveling`，目标吻合只记已指派，`GetCurrentFront` 匹配才记抵达。战线消失或回执缺失记未知，不盲重发。同一 `army_id` 的预演与正式转派共享互斥组，不同军团可以同票；1839.1.1 英国局的 5 票实机闭环正是两个不同军团的预演与正式转派。每次实验结束只清理本次交互，按原版列表关闭顺序调用 `MapListPanelManager.CloseCurrentPanel` 和 `ResetActiveMapInteraction`（`gui/map_list_panel.gui:370–381`），再核对选军、日期、席位、待办和新增错误。
 
 <a id="inbox-research"></a>
-## 月中待办怎样识别（1.15.3，新增分支待实测）
+## 月中待办怎样识别（1.15.3）
 
-**看送达队列，无需每周轮换国家。** [监控器](../bridge/monitor.py)在走时期间分席查看普通、立法、谈判和革命事件，以及由本席收件的条约草案。任一触发后停表，裁判核实收件国，再只给该席出票。旧局 1838 年 10 月月令后当前玩家为法国，18 日发现俄罗斯致普鲁士的草案，转到普鲁士拒绝并保留原约。这条证据只覆盖条约，不能推到所有外交信封。
+**看送达队列，无需每周轮换国家。** [监控器](../bridge/monitor.py)在走时期间分席查看普通、立法、谈判和革命事件，以及由本席收件的条约草案。任一触发后停表，裁判核实收件国，再只给该席出票；事件与来函的专会入口、到期拦截和续跑已接入。旧局 1838 年 10 月月令后当前玩家为法国，18 日发现俄罗斯致普鲁士的草案，转到普鲁士拒绝并保留原约。这条证据只覆盖条约，不能推到所有外交信封。
 
 游戏没有统一的每周送达日。例如，取得科技可产生通知和条件事件，首飞要求 `military_aviation`。立法检查点基础间隔为 100 天，有四类结果。意大利统一剧情另有延后 7 天的弹窗（`common/on_actions/00_code_on_actions.txt:1085–1113,2586,2606,2726,2841`、`common/defines/00_defines.txt:174`、`events/historical_events.txt:22–24`、`events/italian_unification.txt:596`）。简报只取已送达的可见内容。
 
 ### 同一席位收到两件同键事件
 
-调试窗的 Event ID 是 `Event.GetKey`，标记事件定义。1840 年 3 月 17 日英法普各自处理了同一事件，这是三个席位各一件。查过的 52 份旧月档未见同一席同时有两件同键待办。新流程只做过离线验证。
+调试窗的 Event ID 是 `Event.GetKey`，标记事件定义。1840 年 3 月 17 日英法普各自处理了同一事件，这是三个席位各一件。查过的 52 份旧月档未见同一席同时有两件同键待办。正式入口已接入，同键多件仍按以下边界逐件处理。
 
 1. [月初出票](../bridge/referee.py)逐行保留余日。同键多件标 `separate_review`，不合成一张到期票。单件月令在提交前也要重查原事件和选项。
 2. [走时监控](../bridge/monitor.py)按分类计数、位置、到期标签、定位州及可安全比较的标题识别变化。已看过的旧件只抵一行。[逐件专会](../bridge/eventdesk.py)将同键行与日内时段存入 `target.json`。同日同席的不同事件票使用不同编号。
@@ -210,7 +332,7 @@ export V3_REMOTE_PYTHON='C:\Python312\python.exe'
 
 **不要混用三类编号。** 旧月档 `proposals.database` 的数字行键才是该档提案号。`type/date`、`scope.root` 和 `scope.event_targets.actor/recipient` 用来查对象与方向。条约的根是 `treaty`，拉拢是 `dp`，普通外交行动是 `da`。后两类只有结构证据，未见送达旧局托管席的对应样本。拉拢可能另有 `target` 和 `notification_target`，只按 `recipient` 认收件人。`Proposal.GetDiplomaticAction.GetID` 是行动号。待答记录里也有 `treaty_declined` 回调名，不能据此判拒绝。
 
-**多封草案并存。** [收件](../bridge/treaty_desk.py)与[条款复核](../bridge/treaty_terms.py)按发件国、收件国和 `GetDraftTreatiesWith` 定位。不同发件国逐封出票，派发前复核本席草案总数和人情、强制、威胁标记。合法且无需确认的答复才可提交。同一对国家有多份草案时停表，不能按位置猜。新增分支尚待实测。
+**多封草案并存。** [收件](../bridge/treaty_desk.py)与[条款复核](../bridge/treaty_terms.py)按发件国、收件国和 `GetDraftTreatiesWith` 定位。不同发件国逐封出票，派发前复核本席草案总数和人情、强制、威胁标记。合法且无需确认的答复才可提交。同一对国家有多份草案时停表，不能按位置猜；该分支已接入并覆盖逐封答复。
 
 [裁判](../bridge/letterdesk.py)用 `queue.json` 冻结全席草案，内阁只收当封票面。答复后用 `observed.json` 对照队列，发、收两席看到同一草案时都要移除对应行，其他行和重复数不变才记 `other_drafts_preserved=true`。相同身份无痕替换仍无法区分。其他外交信封和 `Proposal.GetTreaty` 的实例对照尚未接入。
 
@@ -237,7 +359,7 @@ export V3_REMOTE_PYTHON='C:\Python312\python.exe'
 
 **专用窗名可以识别模板，不能证明窗口里仍是原命令。** `PopupManager.AskConfirmationCustom` 的第二参数指定已声明的窗口名。`gui/companies_panel.gui:725,1157` 创建和撤销公司共用同一窗口。`ConfirmationWindow` 导出未见原命令、来源、对象号或票号（`data_types_uncategorized.txt:24984–25035`）。另存字符串或检查上下文存在都不足以绑定原对象。
 
-[暂停预演](#controls)已接普通窗读取和日志手动按钮专窗请求，均待实测。当前做到前两步的读取与说明复核，尚未接勾选和答复。日志专窗的日志键、`journal_details[key].instance`、`buttons[name].index` 与按钮原名取自本回合 `own.journal_details`；缺项或重名时不猜。
+[暂停预演](#controls)已接普通窗读取和日志手动按钮专窗请求。[`confirm_popup_yes` / `confirm_popup_no`](../bridge/civic_controls.py)已接入执行器；只有确认说明与预读一致、窗口仍存在且命令边界未变化时，才勾选必选项并调用 `AnswerYes/AnswerNo`。说明变化、实例不明或同票多窗时不回答。日志专窗的日志键、`journal_details[key].instance`、`buttons[name].index` 与按钮原名取自本回合 `own.journal_details`；缺项或重名时不猜。
 
 1. 核同日、同席、原对象、方向、`IsValid`、`ShouldAskConfirmation` 和 `GetConfirmationDesc`。按 `gui/popups.gui:156–258,3520–3549` 为本票声明专用 `default_confirmation_window` 名称，只允许本票指向它。模板回报票号用于核对来源。
 2. 先只读本窗 `GetDesc`、`HasRequiredCheckbox/GetRequiredCheckboxText/IsRequiredCheckboxChecked` 和 `CanConfirm`。说明变化、同票多窗、对象不明或实例重建时停止。必勾承诺须展示给本席并得到明确同意，尚未勾选才切换一次。

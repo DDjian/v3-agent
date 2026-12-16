@@ -18,10 +18,29 @@ from .journal_desk import read_desk, plain
 from .partner_desk import offers
 
 GOODS=("wood","iron","coal","grain","tools","paper","glass","fabric","clothes","steel","engines","transportation","groceries","furniture","dye","fertilizer")
+_BUDGET_STATUS = {"tax": "tax_level", "civil": "salaries", "milpay": "mil_salaries"}
 
 
 def _goods():
     return tuple(config.GOODS) if config.GOODS else GOODS
+
+
+def _live_budget_levels(data):
+    """Recover the current tax/pay level from the live command menu.
+
+    The game makes the command for the selected level invalid while exposing
+    the other four levels.  The saved country block is not a live readback, so
+    it can remain stale after an immediate order.
+    """
+    levels = {}
+    for kind, field in _BUDGET_STATUS.items():
+        missing = [level for level, suffix in LEVELS.items()
+                   if level not in data[kind + suffix]]
+        if len(missing) == 1:
+            levels[field] = missing[0]
+    return levels
+
+
 def clean(s):
     s=re.sub(r'\x16[^!\s]{1,90}!', '',s)
     s=re.sub('\x15[^\\s\\x15]+ ?', '',s)
@@ -171,6 +190,7 @@ def seat_for(turn,tag,rows):
     if len(data['leg'])!=1 or len(data['rank'])!=1:raise ValueError("Incomplete live snapshot")
     status.update(legitimacy=int(data['leg'][0]),rank_tier_code=int(data['rank'][0]),
                   government=sorted(set(data['ig'])))
+    status.update(_live_budget_levels(data))
     decisions,journal=read_desk(status,data['desk_help'])
     status.pop('tag',None)
     status.pop('date',None)

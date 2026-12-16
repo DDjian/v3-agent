@@ -52,6 +52,7 @@ def dispatch_orders(b,turn,p,reply):
     # Persist the intent before issuing anything. Interrupted or rejected turns must be observed again.
     with (p/'submitted.json').open('x',encoding='utf8') as f:json.dump(reply,f)
     ledger={}
+    read_only=set()
     for tag,actions in picked.items():
         ledger[tag]=[]
         if not actions:continue
@@ -99,6 +100,9 @@ def dispatch_orders(b,turn,p,reply):
                 out=results[i]
                 ledger[tag].append({"choice":a.description(),"called":out.get('called'),
                                     "verified":out.get('verified')})
+                if ((a.kind=='deploy_preview' and 'ready' in out)
+                        or (a.kind=='deploy_status' and out.get('verdict') is not None)):
+                    read_only.add((tag,i))
             else:
                 ledger[tag].append({"choice":a.description(),"called":rows.count(marker)==1 if a.kind!='allow_expiry' else None})
         if results:
@@ -106,7 +110,8 @@ def dispatch_orders(b,turn,p,reply):
                 {"index":i,"kind":a.kind,"args":list(a.args),**results[i]}
                 for i,a in enumerate(actions) if i in results])
         dump(p/'dispatch.json',ledger)
-    missed=[f"{t}: {e['choice']}" for t,entries in ledger.items() for e in entries if e["called"] is False]
+    missed=[f"{t}: {e['choice']}" for t,entries in ledger.items() for i,e in enumerate(entries)
+            if e["called"] is False and (t,i) not in read_only]
     if missed:
         print("警告：以下指令未观测到游戏调用回执（仍继续推进）：", "; ".join(missed), file=sys.stderr)
     dump(p/'dispatch.json',ledger)
