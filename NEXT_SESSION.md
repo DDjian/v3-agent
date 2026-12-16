@@ -1,40 +1,26 @@
 # 下一轮交接 · 2026-12-15
 
-**六项候选已有本地代码和离线测试。用户明确确认前，不启动游戏、不发游戏命令、不做操作验证。** [玩家操作总表](docs/capabilities.md#control-research)已按 1.15.3 原版界面、脚本、官方更新说明和旧局证据修订，未增加实测项。后续逐行更新这张表，交接只维护本页。
+**本轮接口交付仍只做离线验证；另有同日私有隔离局实验（非正式月令，未推月）。** 主线是单国内阁决策、裁判执行、战报核验。英国单国 1836 年 2–3 月的固定选票只验证过执行流程；真实模型四年记录来自旧版英法普同局。其他 2–4 位国家代码与新版多国扩展尚未验证。
 
-主线是**单国内阁决策、裁判执行、战报核验**。英国单国经 SSH 走过 1836 年 2 月至 3 月的固定选票，验证的是执行流程。真实模型四年记录来自旧版英法普同局。其他 2–4 位国家代码与新版多国扩展仍待验证。工坊脚本只作参考，出处见[工坊实读](docs/capabilities.md#workshop)和[社区鸣谢](README.md#社区鸣谢)。
+## 本轮交付（仅离线）
 
-## 已接入、未实测的六项候选
+- [内阁 API](docs/agent.md#cabinet-api)：`coach.briefing.decision_view` 自动附 `atlas`、`strategy_notes`；`coach.atlas.lookup` 按中英文/别名认地名；`coach.cabinet.Cabinet` 与 `python -m coach.cabinet` 按名字查当期合法动作并生成 `decision`（`orders.json` 由调用方或示例另写）。
+- [离线示例](examples/cabinet_walkthrough.py)：用同仓 `examples/1840-03-GBR/GBR.json` 跑完认地名 → 看策略 → 查动作 → 只选明确意图的 42 号（苏格兰低地食品厂）→ 写文件；公开样例票不能复制进实局。
+- [`bridge/deployment.py`](bridge/deployment.py)：裁判侧海运实验 API，未接入月令，`v3.py` 无命令。
+- 以上接口只有离线单元测试。
 
-[三条裁判命令和示例](docs/bridge.md#controls)都向终端输出 JSON，支持本机和 `--ssh`。`navigation` 与 `confirmation` 单国默认当前席，多国预演须指定当前 `--seat`，不会换席；`continuity` 只读隔离档。离线测试仅覆盖合成数据、脚本生成及模拟回读。
+## 已有样本边界（私有隔离局实验脚本，非正式月令）
 
-1. `continuity [--save 文件名.v3]` 只读已登记的隔离档，核主代码、国家 ID、玩家与 AI 关闭集合。身份变化时不得沿用旧票与记忆，诊断不会自动重绑或迁移旧票与记忆。
-2. [军团与战线](docs/capabilities.md#fronts)用 `navigation` 列 ID，`--army` 试单选并取消、复核 `restored`，附 `--front` 预演路线和列表。`--planner` 只读已打开的海运窗，仍缺独立的目标战线 ID。
-3. [海区与选舰](docs/bridge.md#sea-province)用 `navigation --fleet ID --sea STATE_KEY` 对照勾选、选中及两者兼有。未读到运行时省份时报告缺口。陆海预演都不提交军令。
-4. [同键事件](docs/bridge.md#inbox-research)逐行监控、逐件专会。同席同键、分类、余日和定位州均相同的并存件不能唯一定位时停表。无痕替换仍可能漏报。同日同键票不能复用一份月末效果。
-5. [不同发件国的条约](docs/bridge.md#mail-identity)逐封答复，核本席草案总数、强制/威胁/人情标记、其余草案和商品参数。同一对国家有多份草案时停表。一次性或混合约出现 `pending_immediate_effects` 表示即时后果未核实，长期履行也要另查。其他外交信封未接入。
-6. [确认窗](docs/bridge.md#confirmation-research)用 `confirmation` 读普通窗，或按日志键、实例、下标、名称请求专窗；四项取本回合 `<TAG>.json` 的 `own.journal_details`：key、`instance`、`buttons[name].index` 及按钮原名。未证明窗口与原命令实例绑定，不能勾选或代答。
+- 陆军海运 149→6 号印度洋领地 9.20 到达，改派 10 号上安达卢西亚 10.1 在途；153→8 号未到。到达只认 `GetCurrentFront`。
+- 斐济殖民确认后进度 14286，暂停 1/-1、恢复 14286；`pause_colony` 按 `IsBeingColonized` 筛会漏。
+- 舰队 163 任务建→换→撤 0→1→0；`GetNumSeaRegions=0`，首次派海区未通。
+- 同键 4 件先选 position=4 仍 4→0（多窗误选）。
+- 1837.1.2 同日：`tag` 往返 GBR→CHI→BRZ→HAI→JAP→PRU→GBR，实测大清禁/解鸦片、巴西与海地局部操作；USA 经原版面板向 GBR 发出条约草案（英国待答 3→4），4 封来函逐封拒绝 4→0、在效条约保持 7（#177 部分，未测接受、人情或复杂条款）。
+- 同日建造：`arms_industry`/`naval_fortification` 入队并撤销恢复；兵营 `pmg_training` 用 `ProductionMethod.GetSwitch(Building.Self)` 切换/切回（最终六行集合一致，返回顺序不同）；`MoveUp` 3→1、`MoveDown` 回 3。
+- 详见 [docs/agent.md](docs/agent.md#cabinet-api) 的“已有实测的样本边界”。
 
-## 已查清的规则与待解问题
+## 待处理
 
-- 旧版[手动贸易路线](docs/capabilities.md#trade)与[宣告利益](docs/capabilities.md#interests)已替换。博弈中[“改变立场”](docs/capabilities.md#plays)会换玩家国家，停用旧票并重核[席位](docs/capabilities.md#clock)。[战争支持度归零](docs/capabilities.md#peace)不会自动投降，僵局和占领计时分开查。
-- [舰队任务](docs/capabilities.md#navy)移除末区会取消任务。四类事件和条约草案可分席监控，无需每周轮切。[其他来函](docs/capabilities.md#proposals)仍缺跨席证据。
-- [产业判断](docs/agent.md#industry-research)已区分[玩家报警、原生 AI 扩建条件和内阁取舍](docs/agent.md#investment-research)。仍缺州价、岗位、材料和投产后收益对照。贸易中心调量缺实机回执，配方未计贸易量乘数。
-
-## 获准后的顺序
-
-1. **先核席位，再选军和取消。** 先用 `continuity` 核隔离档身份，确认 `ok=true`。按[战线调研](docs/bridge.md#front-research)，在暂停的隔离局中从零选中开始，只选一支已动员的本国空闲陆军。跨批次核数量、所属国和编制 ID，再取消。要求选中数 0 → 1 → 0，日期、席位、待办和军令不变。
-2. **先预演，后核一条命令。** 对照唯一战线 ID、原版列表行和移动标记，区分可达性、海运和确认条件。预演结束不得新增军令。再分别核海运窗和无任务舰队的三组选中状态。实际派遣尚未接入，须另行实现并获得授权，目标唯一、可直达且无需确认时才验证一次。先看目的地与行程，到达再核实际战线。缺回执或战线消失时不重发。月中战情复查仍待接入。
-3. **复核待办身份。** 同席两件同键事件要能发现新增、分别出票、只移出目标。来自不同国家的两封草案须保留余件，同一对国家多份草案须停表。签后逐条核实际输入。专用确认窗先核来源和实例，不能绑定就停在预演。
-4. **补已接分支的证据。** 在授权范围内分开核同州重复排建、同商品同月双向关税、贸易中心调量及多条款回复。逐项保存前后状态和当日回执，跨月后按需独立运行 `verify` 并重建战报。不要从一种档位或单个案例推断整类可用。
-5. **再扩展操作。** 优先考虑能按唯一对象回读的补贴、官建暂停与恢复、科研排队、州法令。自由组阁、主动外交、海运与登陆另核草案、确认和目标绑定。代码改动后按 [AGENTS.md](AGENTS.md) 做定向检查、离线测试及示例战报。
-
-## 旧局建设复盘
-
-用[产业发展调研](docs/agent.md#industry-research)复盘 1840 年 5 月法国。旧简报缺州价，获准后另取同一市场两州的同种建材核对，不能拿首都市场价填空。再查基建缺口、施工负荷和铁、煤、木材、工具供应，保留全部合法方案供内阁权衡。
-
-法兰西岛 8 级建造部门从铁框架改为木构，建造力 75 → 51。预演应算出少 8 × 3 = 24 点，对照当时内阁估计的每周节省 9,920，并说明何时恢复。六月周赤字从 42,949 收窄到 31,034，不能把全部变化归于降档，也别把财政危机中的止损一律判成失误。
-
-获准长局后，从相同起点跑单国四年。对照[四年战报](examples/reports/四年战报.jpg)和[建造力复盘](examples/reports/建造力复盘.jpg)中对应国家的建造力（英 55 → 95、法 45 → 51、普 45 → 60），同时比较财政、完工量与无故反复改法、换科研或调税的次数。
-
-每轮结束把证据写回对应专题，更新本页日期、现状、下一步和验收条件，保留未结事项。
+- 已接入未实测：席位诊断、暂停预演、同键事件、确认窗（见 [docs/bridge.md](docs/bridge.md#controls)、[月中待办](docs/bridge.md#inbox-research)）；实际派兵、派舰、代答仍未接入。
+- 实局试跑：`python v3.py scan` → `Cabinet` → decision 写入 `runtime/rounds/<回合>` → 裁判 `python v3.py play`，再核回执。
+- 逐行维护 [玩家操作总表](docs/capabilities.md#control-research)，本轮按 1837.1.2 私有实验补记相关行，未改核心功能。

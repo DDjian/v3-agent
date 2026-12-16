@@ -20,7 +20,7 @@ def _emit(prefix, field, expr):
     return emit(prefix + field + "|", f"Concatenate({expr},'__AS_END__')")
 
 
-def _panel(ticket, prefix, guard, custom):
+def _panel(ticket, prefix, guard, custom, *, bind=None, extra=""):
     source = (config.GAME / "gui" / PANEL).read_text("utf-8-sig")
     ordinary = list(DEFAULT.finditer(source))
     if len(ordinary) != 1 or any("ConfirmationWindow." + key not in source for key in FIELDS.values()):
@@ -31,7 +31,13 @@ def _panel(ticket, prefix, guard, custom):
         if field in FLAGS:
             value = f"Select_CString({value},'1','0')"
         calls.append(_emit(prefix, field, value))
-    probe = state("read_" + ticket, guard, calls, .18)
+    if bind is not None:
+        desc_key, marker_key = bind
+        calls.extend([
+            "GetVariableSystem.Set(" + atom(desc_key) + ",ConfirmationWindow.GetDesc)",
+            "GetVariableSystem.Set(" + atom(marker_key) + ",'armed')",
+        ])
+    probe = state("read_" + ticket, guard, calls, .18) + extra
     if custom:
         # Only our own command can request this name. Keep all vanilla callbacks intact.
         source += '\ndefault_confirmation_window = {\n name = "' + ticket + '"\n' + probe + '}\n'
@@ -59,20 +65,32 @@ def _journal(tag, journal, instance, index, name, guard, prefix, ticket=None):
                                     model("JournalEntry.GetScriptedButtons", button)))
 
 
-def _read(rows, prefix, fields):
+def _read(rows, prefix, fields, *, duplicate_fields=()):
     values = {}
+    expected = set(fields)
+    repeatable = set(duplicate_fields)
     for row in rows:
         if not row.startswith(prefix):
             raise ValueError("确认窗票号或席位不符")
         key, _, value = row[len(prefix):].partition("|")
-        if key in values or key not in fields:
+        if key not in expected:
             raise ValueError("确认窗或原命令不唯一")
         if key in FLAGS:
             if value not in ("0", "1"):
                 raise ValueError("确认状态不明")
             value = value == "1"
+        if key in values:
+            if key not in repeatable or values[key] != value:
+                raise ValueError("确认窗或原命令不唯一")
+            continue
         values[key] = value
-    if values.keys() != fields or not values.get("description", "ok").strip():
+    # The checkbox text scope is empty when the native window has no required
+    # checkbox, so its log row is absent.  The text is mandatory only when the
+    # game says the checkbox is required.
+    if (expected - values.keys() == {"checkbox_text"}
+            and "required" in values and not values["required"]):
+        values["checkbox_text"] = ""
+    if values.keys() != expected or not values.get("description", "ok").strip():
         raise ValueError("未读到唯一完整的确认窗或原命令")
     if values.get("required") and not values["checkbox_text"].strip():
         raise ValueError("缺少必勾承诺文本")
@@ -98,7 +116,7 @@ def preview(bridge, tag, *, journal=None, instance=None, index=None, name=None):
               "command_bound": False}
     if not custom:
         rows = bridge.run("", guard, .95, panels=panels)
-        result.update(_read(rows, prefix, FIELDS.keys()))
+        result.update(_read(rows, prefix, FIELDS.keys(), duplicate_fields=FIELDS))
         return result
 
     inspect = _journal(tag, *target, guard, prefix)
@@ -107,7 +125,7 @@ def preview(bridge, tag, *, journal=None, instance=None, index=None, name=None):
         raise ValueError("原命令确认说明为空")
     ask = _journal(tag, *target, guard, prefix, ticket)
     rows = bridge.run(ask, guard, 1.15, panels=panels)
-    window = _read(rows, prefix, {*FIELDS, "command"})
+    window = _read(rows, prefix, {*FIELDS, "command"}, duplicate_fields=FIELDS)
     after = _read(bridge.run(inspect, guard), prefix, {"command"})["command"]
     if not before == window.pop("command") == window["description"] == after:
         raise ValueError("原命令或确认说明变化，请保持暂停并检查窗口")

@@ -11,7 +11,8 @@ BUDGET = {"tax":("SetTaxLevel","HasAnyTaxes"),"civil":("SetGovernmentWageLevel",
           "milpay":("SetMilitaryWageLevel","HasMilitaryWages")}
 TECH = ("Production","Society","Military","Other")
 def eq(expr,s): return f"EqualTo_string({expr},{atom(s)})"
-def local(tag,y,m): return and_(PAUSED,at(y,m),actor(tag)+'.IsLocalPlayer')
+def local_country(): return "GetMetaPlayer.GetPlayedOrObservedCountry"
+def local(tag,y,m): return and_(PAUSED,at(y,m),eq(local_country()+'.GetTagName',tag))
 def wrap(tag,source,body):return context(actor(tag),model('Country.'+source,body))
 def research_cmd(): return "Technology.Research(Country.Self)"
 def dip(tag,target,kind='improve'):
@@ -177,18 +178,39 @@ class Action:
     def group(self):
         if self.kind=='pm':return ('pm',self.args[0],self.args[1])
         if self.kind.removeprefix('stop_') in DIPLOMACY:return ('dip',self.args[0])
-        if self.kind in ('pause_colony','resume_colony'):return ('colony',self.args[0])
+        if self.kind in ('pause_colony','resume_colony'):return ('colony_sid',int(self.args[0]))
         if self.kind in ('mobilize','demobilize'):return ('mobilization',self.args[0])
         if self.kind=='tariff':
             return ('tariff',self.args[0],'Import' if self.args[1].startswith('Import') else 'Export')
         if self.kind=='priority':return ('priority',)
-        if self.kind in ('colonize','assign','promote','decision'):return (self.kind,self.args[0])
+        if self.kind=='colonize':return ('colonize',self.args[0])
+        if self.kind in ('assign','promote','decision'):return (self.kind,self.args[0])
         if self.kind=='journal':return ('journal',self.args[0],self.args[1])
         if self.kind=="allow_expiry": return ("event",self.args[0])
         if self.kind=='build':return ('build',self.args[0],self.args[1])
         if self.kind in BUDGET or self.kind in ('law','reform','research'):
             return (self.kind,)
+        from . import controls
+        if controls.is_custom(self.kind):
+            return controls.group(self)
         return (self.kind,self.args[0])
+    def colony_identifiers(self):
+        """Aliases available on one colony command; intersects only the same target."""
+        kind,args=self.kind,self.args
+        if kind=='colonize':
+            return {('region',str(args[0]).upper()),
+                    ('name',' '.join(str(args[1]).split()).casefold())}
+        if kind in ('pause_colony','resume_colony'):
+            return {('sid',int(args[0])),('region',str(args[1]).upper())}
+        if kind in ('colony_growth_pause','colony_growth_resume'):
+            return {('sid',int(args[0])),
+                    ('name',' '.join(str(args[1]).split()).casefold())}
+        return set()
+    def conflicts_with(self,other):
+        if self.kind=='build' or other.kind=='build':return False
+        a,b=self.group(),other.group()
+        if a is not None and a==b:return True
+        return bool(self.colony_identifiers() & other.colony_identifiers())
 
 def compile_action(tag,y,m,a,seq):
     k=a.kind

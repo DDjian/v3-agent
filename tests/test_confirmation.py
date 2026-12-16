@@ -50,6 +50,26 @@ class Confirmation(unittest.TestCase):
         self.assertIn("OriginalCallback", panel)
         self.assertNotIn("AskConfirmation", panel)
 
+    def test_optional_checkbox_text_is_absent_when_not_required(self):
+        rows = [row for row in WINDOW if "|checkbox_text|" not in row]
+        rows = [row.replace("required|1", "required|0") for row in rows]
+        self.bridge.run.side_effect = [LIVE, rows]
+        result = confirm.preview(self.bridge, "A1")
+        self.assertFalse(result["required"])
+        self.assertEqual(result["checkbox_text"], "")
+
+    def test_panel_can_bind_the_exact_description_inside_the_game(self):
+        self.bridge.run.side_effect = [LIVE, WINDOW]
+        confirm.preview(self.bridge, "A1")  # ordinary preview never binds
+        self.assertNotIn("GetVariableSystem.Set", self.bridge.run.call_args.kwargs["panels"][confirm.PANEL])
+        panel = confirm._panel(
+            "astra_confirm_7", PREFIX, "GetPlayer.IsValid", False,
+            bind=("desc_7", "armed_7"))
+        source = panel[confirm.PANEL]
+        self.assertIn(
+            "GetVariableSystem.Set('desc_7',ConfirmationWindow.GetDesc)", source)
+        self.assertIn("GetVariableSystem.Set('armed_7','armed')", source)
+
     def test_custom_window_rechecks_command_never_answers(self):
         self.bridge.run.side_effect = [LIVE, CMD, CMD + WINDOW, CMD]
         result = confirm.preview(self.bridge, "A1", **TARGET)
@@ -71,13 +91,15 @@ class Confirmation(unittest.TestCase):
         self.assertNotIn("AskConfirmationCustom", before.args[0])
 
     def test_mismatches_block(self):
-        for responses in ([LIVE, CMD * 2], [LIVE, CMD, CMD + WINDOW * 2],
+        for responses in ([LIVE, CMD * 2],
                           [LIVE, CMD, CMD + WINDOW, [PREFIX + "command|变更"]],
                           [LIVE, CMD, CMD + WINDOW[:-1]], [LIVE, [PREFIX + "command|"]]):
             self.bridge.run.side_effect = responses
             with self.assertRaises(ValueError):
                 confirm.preview(self.bridge, "A1", **TARGET)
-        for bad in (WINDOW + ["Q2|foreign"], WINDOW[1:], [*WINDOW[:3], PREFIX + "checkbox_text|", WINDOW[-1]]):
+        for bad in (WINDOW + ["Q2|foreign"], WINDOW[1:],
+                    [*WINDOW[:3], PREFIX + "checkbox_text|", WINDOW[-1]],
+                    [*WINDOW, WINDOW[0].replace("后果", "另一个后果")]):
             self.bridge.run.side_effect = [LIVE, bad]
             with self.assertRaises(ValueError):
                 confirm.preview(self.bridge, "A1")

@@ -56,17 +56,16 @@ class Seat:
             raise ValueError("Invalid ID")
         actions=[self.choices[i-first] for i in reply]
         seen_ids=set()
-        seen_groups=set()
+        chosen=[]
         for i,a in zip(reply,actions):
             if a.kind=='build':
                 continue
             if i in seen_ids:
                 raise ValueError("Duplicate ID")
             seen_ids.add(i)
-            g=a.group()
-            if g in seen_groups:
+            if any(a.conflicts_with(previous) for previous in chosen):
                 raise ValueError("Conflicting choices")
-            seen_groups.add(g)
+            chosen.append(a)
         due={v["id"] for v in self.status.get("events",[]) if v["due"] and not v.get("separate_review")}
         acknowledged={a.args[0] for a in actions if a.kind in ("event","allow_expiry")}
         if due-acknowledged: raise ValueError("Choose or explicitly defer each event expiring before the next round")

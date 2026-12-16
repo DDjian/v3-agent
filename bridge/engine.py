@@ -16,7 +16,8 @@ PAUSED = f'And({PLAYER},TimeKeeper.IsPaused)'
 IDLE = 'widget = { name = astra_lab size = { 1 1 } visible = no }\n'
 WIDGET = 'gui/astra.gui'
 CORE_PANELS = ('eventwindow.gui', 'politics_panel_reform_government.gui')
-PANELS = (*CORE_PANELS, 'map_list_panel.gui', 'map_markers.gui', 'transport_planner.gui', 'popups.gui')
+PANELS = (*CORE_PANELS, 'map_list_panel.gui', 'map_markers.gui', 'transport_planner.gui',
+          'popups.gui', 'treaty_draft_panel.gui')
 
 def atom(s):
     """Literal values in GUI code: guard against script injection without dropping valid localized names."""

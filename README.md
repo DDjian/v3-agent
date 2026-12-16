@@ -4,7 +4,18 @@
 
 [英国月报示例](examples/reports/report.md) · [建造力复盘](examples/reports/建造力复盘.jpg) · [四年战报](examples/reports/四年战报.jpg) · [玩家操作总表](docs/capabilities.md#control-research)
 
-基于 Victoria 3 `1.15.3` 简体中文版，英国单国用固定选票实测过一个月。新接入的[席位诊断与暂停预演](docs/bridge.md#controls)、[同键事件和多封条约](docs/bridge.md#inbox-research)只做过离线检查。暂不支持实际派兵、派舰或代答确认窗。
+基于 Victoria 3 `1.15.3` 简体中文版，目前已接入 **119 种操作 `kind`**（32 种内置核心操作 + [`bridge/controls.py`](bridge/controls.py) 下四大插件模块 87 种扩展控制），并全量接入[内阁 API](docs/agent.md#cabinet-api)（[`coach/cabinet.py`](coach/cabinet.py)，133 个公开方法，支持参数校验、中文说明、主题分组与中英文地名/海域检索）。
+
+### 当前实机进展
+
+| 模块 | 已接 `kind` | 已实机生效 | 主要已跑通能力与当前限制 |
+|---|---:|---:|---|
+| 经济建造与内政（[`bridge/domestic_controls.py`](bridge/domestic_controls.py)） | 20 | 20 | 建造队列调序/撤单、官建与建筑暂停/恢复、自动扩建、补贴、消费税、降级、吞并州、停立法/机构、科研队列、重置 PM |
+| 军事陆海与将领（[`bridge/military_controls.py`](bridge/military_controls.py)） | 42 | 33 | 动员/复员、征召、兵种招募/升级/解散、将领招募/调任/晋升、派兵上前线（含跨战线转派上船，抵达验证中）、舰队任务建/改/撤、造舰队列/旗舰/改装；**`naval_mission_area`（首次指定海区）受引擎界面限制暂无法打开选区** |
+| 外交、条约与集团（[`bridge/foreign_controls.py`](bridge/foreign_controls.py)） | 14 | 6 | 主动发条约、多封来信逐封拒绝/接受、外交行动（如设为宿敌）、退出国家集团；博弈表态/战争目标/殖民增长/集团踢人与原则升级正在造场景补测 |
+| 政务、人物与确认窗（[`bridge/civic_controls.py`](bridge/civic_controls.py)） | 11 | 6 | 人物互动（扶持）、主动决议、日志按钮（大清鸦片禁令开关）、贸易补助、通用二次确认窗自动回答是/否；**逐个利益集团暂存组阁暂未改写草案**（内置 `reform` 整套改组可用），破产待补测 |
+
+> 说明：内置 32 种传统核心操作（扩建 14 类建筑含军工基建、切 PM、税薪关税、科研、立法、机构、整套改组、事件选择/延期、外交与动员等）保留原有调用路径；端到端全板块实机闭环回归正在推进中。
 
 ## 离线演示
 
@@ -17,6 +28,18 @@ python v3.py demo --out preview
 ```
 
 打开 `preview\report.md`，同目录下的 `evidence` 为配套回合数据。
+
+## 离线查单与策略示例
+
+[examples/cabinet_walkthrough.py](examples/cabinet_walkthrough.py) 用同仓公开的 1840 年英国样例包跑一遍完整离线流程：`coach.atlas.lookup` 按中英文认地名 → `coach.briefing.decision_view` 查看模型简报自动附带的 `atlas`、`strategy_notes` → `coach.cabinet.Cabinet` 按名字找当期合法动作 → 只选明确意图的 42 号（苏格兰低地食品厂）并写 decision 与 orders，同时演示 `domestic` / `military` / `foreign` / `civic` 四大控制组的离线调用示例。不连游戏或模型：
+
+```bash
+python -B examples/cabinet_walkthrough.py --out preview/cabinet-walkthrough
+```
+
+示例输出节选：`atlas country GBR: 大不列颠 ...`、`atlas 苏格兰低地: LOWLANDS = 苏格兰低地 ...`、`strategy industry: 产业：build 末项是既有建筑每级利润参考…`、`action 42 : 排建苏格兰低地的食品厂（现有 4 级，每级参考利润 807）`、`picks: {'GBR': [42]}`。
+
+公开样例的票和 `orders.json` 只对应这份 1840 年样例，不能复制进实局。实局先用 `python v3.py scan` 取得当期包，再按同一流程生成 decision 和 orders，最后由裁判执行 `python v3.py play`。API 与命令行说明见[内阁 API](docs/agent.md#cabinet-api)。
 
 ## 快速开始（Windows 本机）
 
@@ -62,6 +85,7 @@ python3 v3.py --ssh game-host run --months 1
 - [游戏桥与裁判](docs/bridge.md#ssh)：开局、分步命令、中断续跑与 Linux SSH 主控说明
 - [席位诊断与暂停预演](docs/bridge.md#controls)提供 `continuity`、`navigation`、`confirmation` 三个 JSON 输出命令
 - [模型与战报](docs/agent.md)：API 变量、单次全量决策格式与记忆规则
+- [内阁 API](docs/agent.md#cabinet-api)：离线认地名、看策略提示、按名字查动作并生成 decision（orders 由调用方或示例写）
 - [多国模式](docs/multi-agent.md)：`--multi` 同局配置与隔离方式
 - [下一轮交接](NEXT_SESSION.md)列出现有证据、待解问题和获准后的验证顺序
 

@@ -11,6 +11,7 @@ from .forms import event_panel, govt, pending
 from .intel import Turn
 from .saves import verify
 from .referee import Seat, seat_for, validate
+from . import controls
 
 def ym(date):return tuple(map(int,date.split('.')[:2]))
 
@@ -29,6 +30,7 @@ def collect(b,turn,include_gov=False):
         if include_gov:
             rows+=govt(b,tag,y,m)
         seats[tag]=seat_for(turn,tag,rows)
+        controls.scan(b,turn,seats[tag])
     return seats
 
 def load_seats(p):
@@ -45,7 +47,8 @@ def dispatch_orders(b,turn,p,reply):
         for a in actions:
             if a.kind in KINDS and len(a.args)!=1 and turn.partners.get(a.args[0])!=a.args[1:3]:
                 raise ValueError('Diplomatic target changed. Rescan before dispatch.')
-        planned[tag]=''.join(compile_action(tag,y,m,a,i) for i,a in enumerate(actions) if a.kind not in ('event','reform','allow_expiry'))
+        planned[tag]=''.join(compile_action(tag,y,m,a,i) for i,a in enumerate(actions)
+                             if a.kind not in ('event','reform','allow_expiry') and not controls.is_custom(a.kind))
     # Persist the intent before issuing anything. Interrupted or rejected turns must be observed again.
     with (p/'submitted.json').open('x',encoding='utf8') as f:json.dump(reply,f)
     ledger={}
@@ -75,6 +78,10 @@ def dispatch_orders(b,turn,p,reply):
             delay=max(1.1,0.40+0.12*len(actions))
             timeout=max(8,int(delay)+8)
             rows+=b.run(planned[tag],seat,delay,timeout=timeout)
+        results={}
+        for i,a in enumerate(actions):
+            if controls.is_custom(a.kind):
+                results[i]=controls.execute(b,tag,turn.date,a)
         if stances:
             post=play_stance.snapshot(b,tag,y,m)
             with (p/(tag+'.stance.json')).open('x',encoding='utf8') as f:
@@ -88,7 +95,16 @@ def dispatch_orders(b,turn,p,reply):
             marker=tag+'|attempt|'+str(i)
             if a.kind=='event':marker=tag+'|select|'+a.args[0]
             if a.kind=='reform':marker=tag+'|gov_submit|'+str(a.args[0])
-            ledger[tag].append({"choice":a.description(),"called":rows.count(marker)==1 if a.kind!='allow_expiry' else None})
+            if i in results:
+                out=results[i]
+                ledger[tag].append({"choice":a.description(),"called":out.get('called'),
+                                    "verified":out.get('verified')})
+            else:
+                ledger[tag].append({"choice":a.description(),"called":rows.count(marker)==1 if a.kind!='allow_expiry' else None})
+        if results:
+            dump(p/(tag+'.controls.json'),[
+                {"index":i,"kind":a.kind,"args":list(a.args),**results[i]}
+                for i,a in enumerate(actions) if i in results])
         dump(p/'dispatch.json',ledger)
     missed=[f"{t}: {e['choice']}" for t,entries in ledger.items() for e in entries if e["called"] is False]
     if missed:

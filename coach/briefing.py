@@ -4,23 +4,26 @@ from __future__ import annotations
 from collections import Counter
 import re
 
+from . import atlas as _atlas
+from . import strategy as _strategy
+
 _TAG_RE = re.compile(r"^[A-Z0-9]{2,4}$")
 
 
 TOPICS = {
-    "construction": "建造部门、铁煤木工具钢、铁路港口、政府与大学、官建置顶",
-    "industry": "其他工矿、农业和消费品产业扩建",
-    "pm": "各产业生产方式与岗位、投入产出变化",
-    "budget": "周收支、税损、军费、利息、投资池与税薪调整",
-    "imports": "进口关税与物价",
-    "exports": "出口关税与物价",
-    "politics": "立法、机构与内阁改组",
-    "research": "科研（生产、社会、军事及其他）",
-    "diplomacy": "外交关系、宿敌、禁运、条约与集团",
-    "military": "外交博弈、战争、军队、将领和战线",
-    "colonies": "殖民开拓、暂停与恢复",
-    "journal": "全部活动日志、进度及受限原因。可办的日志按钮、决议和有选项事件每月必发",
-    "other": "其他当月动作",
+    "construction": "建造、施工暂停、队列移动/取消、官建置顶、自动扩建与建造部门产出",
+    "industry": "工矿农业扩建、建筑缩减与生产补助",
+    "pm": "各产业生产方式、重置与岗位、投入产出变化",
+    "budget": "周收支、税损、军费、利息、投资池、税薪、消费税与破产",
+    "imports": "进口关税、进口补助与物价",
+    "exports": "出口关税、出口补助与物价",
+    "politics": "立法与机构、停止现行政策、地区合并、内阁组阁、人物互动",
+    "research": "科研、解锁、科研队列增删（生产、社会、军事及其他）",
+    "diplomacy": "外交行动、条约发送与逐封答复、宿敌、禁运、集团成员与原则",
+    "military": "动员、征召、编制、将领、兵种、陆海军部署、战线、舰船任务与造船厂",
+    "colonies": "殖民开拓、殖民地增长暂停与恢复",
+    "journal": "日志、日志按钮、主动决议与有选项事件；可办项和确认要求均会列出",
+    "other": "游戏速度与待确认弹窗",
 }
 _CORE_BUILD = {
     "construction_sector", "iron_mine", "coal_mine", "logging_camp",
@@ -28,16 +31,45 @@ _CORE_BUILD = {
     "government_administration",
 }
 _KINDS = {
-    "construction": "priority",
-    "pm": "pm",
-    "budget": "tax civil milpay",
-    "politics": "law institution reform",
-    "research": "research",
+    "construction": (
+        "priority construction_pause construction_resume queue_move queue_index "
+        "queue_cancel auto_expand_on auto_expand_off construction_output_pause "
+        "construction_output_resume"
+    ),
+    "industry": "downsize subsidy_on subsidy_off",
+    "pm": "pm pm_reset",
+    "budget": "tax civil milpay consumption_tax declare_bankruptcy",
+    "imports": "trade_subsidy",
+    "politics": (
+        "law institution reform law_stop institution_stop incorporate_state "
+        "interest_group_stage interest_group_unstage interest_group_reset "
+        "interest_group_commit character_interact"
+    ),
+    "research": "research research_unlock research_enqueue research_remove",
     "diplomacy": "improve damage rivalry embargo increase_relations damage_relations "
-                 "treaty pact alliance bloc power_bloc bankroll expel_diplomats",
-    "military": "promote mobilize demobilize assign front deploy war diplomatic_play",
-    "colonies": "colonize pause_colony resume_colony",
-    "journal": "journal decision event allow_expiry",
+                 "treaty pact alliance bloc power_bloc bankroll expel_diplomats "
+                 "treaty_accept treaty_decline treaty_send foreign_action "
+                 "power_bloc_leave power_bloc_kick power_bloc_principle_upgrade",
+    "military": (
+        "promote mobilize demobilize assign front deploy war diplomatic_play "
+        "disband_formation deploy_front deploy_preview deploy_status mob_option "
+        "mob_all demob_all raise_conscripts supply_priority borrow_setting "
+        "commander_recruit commander_assign commander_unassign commander_promote "
+        "commander_recruit_reserve unit_type_default unit_group_upgrade "
+        "unit_type_upgrade unit_type_disband recruit_unit naval_mission_create "
+        "naval_mission_change naval_mission_stop naval_mission_area ship_queue "
+        "ship_queue_fleet ship_cancel ship_move shipyard_pause shipyard_resume "
+        "shipyard_supply_level shipyard_default_fleet ship_template_default "
+        "ship_flagship ship_unflagship ship_repair ship_decommission ship_retrofit "
+        "ship_cancel_retrofit fleet_recall fleet_replace_lost "
+        "play_support_initiator play_support_target play_declare_neutral "
+        "play_yield wargoal_primary"
+    ),
+    "colonies": (
+        "colonize pause_colony resume_colony colony_growth_pause colony_growth_resume"
+    ),
+    "journal": "journal decision event allow_expiry decision_take journal_button",
+    "other": "game_speed confirm_popup_yes confirm_popup_no",
 }
 _KIND_TOPIC = {kind: topic for topic, kinds in _KINDS.items() for kind in kinds.split()}
 _PUBLIC = ("rank", "tier", "prestige", "relations_to_you", "toward_you", "your_actions")
@@ -47,18 +79,25 @@ _CORE = ("mode", "as_of", "month_start", "pop", "jobless", "cash", "weeklyDiff",
          "tax_level", "mil_salaries", "salaries", "position", "rank_tier_code", "market",
          "restrictions", "unavailable")
 _DETAIL = {
-    "construction": ("regions", "construction_sectors", "industry", "native_advice"),
-    "industry": ("regions", "industry", "native_advice"),
-    "pm": ("regions", "industry", "construction_sectors", "native_advice"),
-    "budget": ("budget", "native_advice"),
-    "imports": ("tariffs", "trade"),
-    "exports": ("tariffs", "trade"),
-    "politics": ("institutions", "cabinet_options", "legislation", "politics", "active_laws"),
-    "research": ("technology", "acquired_technologies"),
-    "diplomacy": ("interests", "diplomacy", "treaties", "power_bloc"),
-    "military": ("armies", "military", "fronts", "diplomacy"),
-    "colonies": ("interests", "colonies", "institutions", "diplomacy"),
-    "journal": ("journals", "journal_details", "decisions"),
+    "construction": ("regions", "construction_sectors", "industry", "native_advice",
+                     "construction_paused", "construction_queue"),
+    "industry": ("regions", "construction_queue", "industry", "native_advice"),
+    "pm": ("regions", "construction_queue", "industry", "construction_sectors",
+           "native_advice"),
+    "budget": ("budget", "native_advice", "can_declare_bankruptcy"),
+    "imports": ("tariffs", "trade", "trade_subsidies"),
+    "exports": ("tariffs", "trade", "trade_subsidies"),
+    "politics": ("institutions", "cabinet_options", "legislation", "politics", "active_laws",
+                 "institution_changes", "enacting_law", "incorporate_candidates",
+                 "government_staged", "independent_potential", "independent_staged",
+                 "character_interactions", "reform_context"),
+    "research": ("technology", "acquired_technologies", "research_queue"),
+    "diplomacy": ("interests", "diplomacy", "treaties", "power_bloc", "foreign_controls"),
+    "military": ("armies", "military", "fronts", "diplomacy", "military_controls"),
+    "colonies": ("interests", "colonies", "institutions", "diplomacy", "foreign_controls"),
+    "journal": ("journals", "journal_details", "decisions", "decisions_available",
+                "journal_buttons_available"),
+    "other": ("civic_confirmation",),
 }
 _SCOPE = "仅当期 actions 内的原编号可下令。"
 _READING = ("live_gdp、live_sol 是本月面板值，gdp、sol 按 sample 采样。budget 收支为周额，投资池为余额，"
@@ -79,6 +118,12 @@ def _topic(action):
             return "imports"
         if action[2].startswith("Export"):
             return "exports"
+    if kind == "trade_subsidy" and len(action) > 2:
+        side = str(action[2])
+        if side.startswith("Export"):
+            return "exports"
+        if side.startswith("Import"):
+            return "imports"
     if kind.startswith(("treaty_", "bloc_", "power_bloc_", "diplomacy_")):
         return "diplomacy"
     if kind.startswith(("front_", "army_", "navy_", "war_", "play_")):
@@ -109,14 +154,30 @@ def _journal_choices(packet):
     own = packet["own"]
     choices = {}
     for key, action, _ in _menu(packet):
-        kind, name = action[0], action[-1]
+        kind = action[0]
+        asks = None
         if kind == "journal":
+            name = action[-1]
             entry = own.get("journal_details", {}).get(action[1], {})
             parent = _pick(entry, ("title", "goal", "status", "progress", "days", "deadline", "effects"))
             item = {"kind": kind, "name": name, "journal": {"id": action[1], **parent}}
             detail = entry.get("buttons", {}).get(name, {})
         elif kind == "decision":
+            name = action[-1]
             item = {"kind": kind, "name": name}
+            detail = own.get("decisions", {}).get(name, {})
+        elif kind == "journal_button":
+            journal_id, name = action[1], action[2]
+            asks = bool(action[5]) if len(action) > 5 else None
+            entry = own.get("journal_details", {}).get(journal_id, {})
+            parent = _pick(entry, ("title", "goal", "status", "progress", "days", "deadline", "effects"))
+            item = {"kind": kind, "name": name,
+                    "journal": {"id": journal_id, **parent}, "asks": asks}
+            detail = entry.get("buttons", {}).get(name, {})
+        elif kind == "decision_take":
+            name = action[1]
+            asks = bool(action[3]) if len(action) > 3 else None
+            item = {"kind": kind, "name": name, "asks": asks}
             detail = own.get("decisions", {}).get(name, {})
         else:
             continue
@@ -240,6 +301,8 @@ def planning_view(packet, history):
             alerts.append("本月测得闲置建造点，核对官私分配、队列与财政承受力")
     if status.get("journal_choices"):
         alerts.append("可主动办理的日志按钮和决议见 journal_choices，按成本、期限和国策决定是否办理")
+    if own.get("civic_confirmation"):
+        alerts.append("存在待确认窗口，核对 description 与确认要求后选择确认或拒绝")
     if counts["journal"]["event"]:
         alerts.append("有可选事件，决策时自动附上全部选项及效果")
     if own.get("weeklyDiff", 0) < 0:
@@ -301,8 +364,10 @@ def decision_view(packet, history, plan=None):
         topics = [] if special else plan["topics"]
         for topic in topics:
             status.update(_pick(own, _DETAIL.get(topic, ())))
-    brief["actions"] = {key: action for key, action, topic in _menu(packet)
-                        if special or plan is None or topic in topics or action[0] in ("event", "allow_expiry", "journal", "decision", "play_stance")}
+    visible = [(key, action, topic) for key, action, topic in _menu(packet)
+               if special or plan is None or topic in topics
+               or action[0] in ("event", "allow_expiry", "journal", "decision", "play_stance")]
+    brief["actions"] = {key: action for key, action, _ in visible}
     _industry(status, own, history, brief["actions"], topics)
     limits = _limits(own)
     if "market_orders" in status:
@@ -310,4 +375,12 @@ def decision_view(packet, history, plan=None):
                    "site_jobs 按动作编号列[实际就业,岗位上限]；"
                    "pm_counts 为[可选地点,配方数,展示数]；"
                    "build 末项为既有建筑每级利润参考（0 级为新建）。")
-    return {"brief": brief, "cabinet_memory": _memory(history), "plan": plan, "limits": limits}
+    view = {"brief": brief, "cabinet_memory": _memory(history), "plan": plan, "limits": limits}
+    if not special:
+        atlas_view = _strategy.compact_atlas(_atlas.glossary(brief))
+        if atlas_view:
+            view["atlas"] = atlas_view
+    notes = _strategy.strategy_notes(brief, {topic for _, _, topic in visible})
+    if notes:
+        view["strategy_notes"] = notes
+    return view

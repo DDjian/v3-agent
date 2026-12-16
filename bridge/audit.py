@@ -189,6 +189,19 @@ def proof(x, y, ok, field, *, already=False):
             'status': 'verified' if ok else 'already_targeted' if already else 'review'}
 
 
+def control_receipt(rows, index, action, entry):
+    found = [c for c in rows if c.get('index') == index]
+    if len(found) != 1:
+        raise ValueError('missing control receipt')
+    c = found[0]
+    if (c.get('kind') != action.kind or c.get('args') != list(action.args)
+            or c.get('called') != entry.get('called')
+            or c.get('verified') != entry.get('verified')):
+        raise ValueError('control receipt mismatch')
+    return {'kind': c['kind'], 'called': c['called'], 'verified': c['verified'],
+            'before': c.get('before'), 'after': c.get('after')}
+
+
 def priority(before, after, t, args):
     pos, kind, sid, region = args
     old, new = before.queue[t], after.queue[t]
@@ -852,13 +865,16 @@ def audit(p, src, dst):
     applied = read(p / 'applied.json') if (p / 'applied.json').is_file() else None
     if applied and applied['date'] != src.date:
         raise ValueError('invalid application date')
+    from . import controls
     checks = []
     for tag, aa in actions.items():
         record = read(p / (tag + '.decision.json'))
         if (record['seat'] != tag or record['date'] != src.date or record['picks'] != orders['picks'][tag]
                 or record['chosen'] != [a.description() for a in aa] or read(p / (tag + '.json')) != seats[tag].packet()):
             raise ValueError('wrong agent record')
-        for a, entry in zip(aa, dispatch.get(tag, []), strict=True):
+        controls_path = p / (tag + '.controls.json')
+        control_rows = read(controls_path) if controls_path.is_file() else []
+        for i, (a, entry) in enumerate(zip(aa, dispatch.get(tag, []), strict=True)):
             if entry['choice'] != a.description():
                 raise ValueError('dispatch mismatch')
             row = compare(src, dst, tag, a, census=applied.get('queue_after') if applied else None,
@@ -879,6 +895,10 @@ def audit(p, src, dst):
                     and src.t._states.get(a.args[2])==(src.ids[tag],a.args[3])):
                     row['live_queue']={'before':a.args[0],'after':1,'source':queue_path.name}
                     row['status']='verified'
+            if controls.is_custom(a.kind):
+                row['control'] = control_receipt(control_rows, i, a, entry)
+                if entry.get('called') is True and row['control']['verified'] is True:
+                    row['status'] = 'verified'
             if entry.get('called') is not True:
                 row['status'] = 'review'
             checks.append({'tag': tag, 'choice': a.description(), 'called': entry.get('called'), **row})

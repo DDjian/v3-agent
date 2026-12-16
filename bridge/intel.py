@@ -13,7 +13,10 @@ BUILD_TYPES = (
     "tooling_workshop", "railway", "port", "paper_mill", "university", "government_administration",
     "wheat_farm", "rye_farm", "livestock_ranch", "fishing_wharf", "vineyard",
     "textile_mill", "furniture_manufactory", "food_industry", "glassworks", "motor_industry",
-    "sulfur_mine", "lead_mine", "copper_mine", "chemical_plant", "shipyard", "sugar_plantation", *EXTRA,
+    "sulfur_mine", "lead_mine", "copper_mine", "chemical_plant", "shipyard", "sugar_plantation",
+    "arms_industry", "artillery_foundry", "munition_plant", "barrack", "conscription_center",
+    "naval_fortification", "naval_administration", "naval_logistics_center",
+    "army_logistics_center", "urban_center", *EXTRA,
 )
 
 
