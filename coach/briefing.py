@@ -12,15 +12,15 @@ _TAG_RE = re.compile(r"^[A-Z0-9]{2,4}$")
 
 TOPICS = {
     "construction": "建造、施工暂停、队列移动/取消、官建置顶、自动扩建与建造部门产出",
-    "industry": "工矿农业扩建、建筑缩减与生产补助",
+    "industry": "工矿农业扩建、建筑缩减、私有化/国有化、公司与特许权、生产补助",
     "pm": "各产业生产方式、重置与岗位、投入产出变化",
     "budget": "周收支、税损、军费、利息、投资池、税薪、消费税与破产",
     "imports": "进口关税、进口补助与物价",
     "exports": "出口关税、出口补助与物价",
-    "politics": "立法与机构、停止现行政策、地区合并、内阁组阁、人物互动",
+    "politics": "立法与机构、停止现行政策、州法令、地区合并、政治运动、国家组建/统一、组阁（政党与独立集团可多选，最后附确认组阁票才提交，否则仅预演）、人物互动",
     "research": "科研、解锁、科研队列增删（生产、社会、军事及其他）",
-    "diplomacy": "外交行动、条约发送与逐封答复、宿敌、禁运、集团成员与原则",
-    "military": "动员、征召、编制、将领、兵种、陆海军部署、战线、舰船任务与造船厂",
+    "diplomacy": "外交行动、条约发送与逐封答复、宿敌、禁运、集团成员与原则、宗主国与附属国行动",
+    "military": "动员、征召、编制、将领与指挥官命令、兵种、陆海军部署、战线、舰船任务与造船厂、战争目标和战和表态",
     "colonies": "殖民开拓、殖民地增长暂停与恢复",
     "journal": "日志、日志按钮、主动决议与有选项事件；可办项和确认要求均会列出",
     "other": "游戏速度与待确认弹窗",
@@ -36,26 +36,36 @@ _KINDS = {
         "queue_cancel auto_expand_on auto_expand_off construction_output_pause "
         "construction_output_resume"
     ),
-    "industry": "downsize subsidy_on subsidy_off",
+    "industry": (
+        "downsize subsidy_on subsidy_off privatize_on privatize_off "
+        "nationalize_building company_establish company_disband "
+        "company_charter_grant company_charter_revoke"
+    ),
     "pm": "pm pm_reset",
     "budget": "tax civil milpay consumption_tax declare_bankruptcy",
     "imports": "trade_subsidy",
     "politics": (
         "law institution reform law_stop institution_stop incorporate_state "
+        "decree_add decree_remove movement_bolster movement_suppress "
+        "movement_stop_bolster movement_stop_suppress form_country "
         "interest_group_stage interest_group_unstage interest_group_reset "
-        "interest_group_commit character_interact"
+        "interest_group_commit party_stage party_unstage character_interact"
     ),
     "research": "research research_unlock research_enqueue research_remove",
     "diplomacy": "improve damage rivalry embargo increase_relations damage_relations "
                  "treaty pact alliance bloc power_bloc bankroll expel_diplomats "
                  "treaty_accept treaty_decline treaty_send foreign_action "
-                 "power_bloc_leave power_bloc_kick power_bloc_principle_upgrade",
+                 "play_start "
+                 "power_bloc_leave power_bloc_kick power_bloc_principle_upgrade "
+                 "overlord_action subject_action",
     "military": (
         "promote mobilize demobilize assign front deploy war diplomatic_play "
         "disband_formation deploy_front deploy_preview deploy_status mob_option "
         "mob_all demob_all raise_conscripts supply_priority borrow_setting "
         "commander_recruit commander_assign commander_unassign commander_promote "
-        "commander_recruit_reserve unit_type_default unit_group_upgrade "
+        "commander_order formation_station strategic_objective "
+        "commander_recruit_reserve "
+        "unit_type_default unit_group_upgrade "
         "unit_type_upgrade unit_type_disband recruit_unit naval_mission_create "
         "naval_mission_change naval_mission_stop naval_mission_area ship_queue "
         "ship_queue_fleet ship_cancel ship_move shipyard_pause shipyard_resume "
@@ -63,13 +73,14 @@ _KINDS = {
         "ship_flagship ship_unflagship ship_repair ship_decommission ship_retrofit "
         "ship_cancel_retrofit fleet_recall fleet_replace_lost "
         "play_support_initiator play_support_target play_declare_neutral "
-        "play_yield wargoal_primary"
+        "play_yield wargoal_add wargoal_primary war_goal_set war_propose war_white_peace "
+        "war_accept_set war_capitulate"
     ),
     "colonies": (
         "colonize pause_colony resume_colony colony_growth_pause colony_growth_resume"
     ),
     "journal": "journal decision event allow_expiry decision_take journal_button",
-    "other": "game_speed confirm_popup_yes confirm_popup_no",
+    "other": "screen_clear game_speed confirm_popup_yes confirm_popup_no",
 }
 _KIND_TOPIC = {kind: topic for topic, kinds in _KINDS.items() for kind in kinds.split()}
 _PUBLIC = ("rank", "tier", "prestige", "relations_to_you", "toward_you", "your_actions")
@@ -81,7 +92,8 @@ _CORE = ("mode", "as_of", "month_start", "pop", "jobless", "cash", "weeklyDiff",
 _DETAIL = {
     "construction": ("regions", "construction_sectors", "industry", "native_advice",
                      "construction_paused", "construction_queue"),
-    "industry": ("regions", "construction_queue", "industry", "native_advice"),
+    "industry": ("regions", "construction_queue", "industry", "building_ownership",
+                 "companies", "native_advice"),
     "pm": ("regions", "construction_queue", "industry", "construction_sectors",
            "native_advice"),
     "budget": ("budget", "native_advice", "can_declare_bankruptcy"),
@@ -89,10 +101,13 @@ _DETAIL = {
     "exports": ("tariffs", "trade", "trade_subsidies"),
     "politics": ("institutions", "cabinet_options", "legislation", "politics", "active_laws",
                  "institution_changes", "enacting_law", "incorporate_candidates",
+                 "state_decrees", "political_movements", "country_formations",
                  "government_staged", "independent_potential", "independent_staged",
-                 "character_interactions", "reform_context"),
+                 "party_potential", "party_staged", "character_interactions",
+                 "reform_context"),
     "research": ("technology", "acquired_technologies", "research_queue"),
-    "diplomacy": ("interests", "diplomacy", "treaties", "power_bloc", "foreign_controls"),
+    "diplomacy": ("interests", "interest_tiers", "diplomacy", "treaties", "power_bloc", "foreign_controls",
+                  "overlord_actions", "subject_actions"),
     "military": ("armies", "military", "fronts", "diplomacy", "military_controls"),
     "colonies": ("interests", "colonies", "institutions", "diplomacy", "foreign_controls"),
     "journal": ("journals", "journal_details", "decisions", "decisions_available",
@@ -103,6 +118,13 @@ _SCOPE = "仅当期 actions 内的原编号可下令。"
 _READING = ("live_gdp、live_sol 是本月面板值，gdp、sol 按 sample 采样。budget 收支为周额，投资池为余额，"
             "tax_waste 为税收浪费，uncollected_tax 为未征到的税。war_status 为本国战争支持度与伤亡，"
             "front_status 为己方阵营优势原值、在场和在途单位。")
+_M4_FIELDS = ("state_decrees", "building_ownership", "companies",
+              "political_movements", "country_formations")
+_M4_READING = ("M4 状态按 seat.status 原样展示：state_decrees、building_ownership、companies、"
+               "political_movements、country_formations。levels、support、radicalism 保留原始数值；"
+               "available 只列当回合游戏判定可执行的目标；country_formations.support_candidates "
+               "的每项含候选 id 和 name；form_country 一参只表示直接成立，追加 candidate_id "
+               "才表示支持指定候选；动作参数仍使用原始 ID。")
 
 
 def _pick(source, fields):
@@ -218,7 +240,8 @@ def _base(packet, history):
 
 
 def _limits(own):
-    return _SCOPE + (_READING if "live_gdp" in own else "")
+    return (_SCOPE + (_READING if "live_gdp" in own else "")
+            + (_M4_READING if any(field in own for field in _M4_FIELDS) else ""))
 
 
 def _memory(history, planning=False):

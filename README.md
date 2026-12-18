@@ -4,29 +4,32 @@
 
 [英国月报示例](examples/reports/report.md) · [建造力复盘](examples/reports/建造力复盘.jpg) · [四年战报](examples/reports/四年战报.jpg) · [玩家操作总表](docs/capabilities.md#control-research)
 
-基于 Victoria 3 `1.15.3` 简体中文版，目前已接入 **119 种操作 `kind`**（32 种内置核心操作 + [`bridge/controls.py`](bridge/controls.py) 下四大插件模块 87 种扩展控制），并全量接入[内阁 API](docs/agent.md#cabinet-api)（[`coach/cabinet.py`](coach/cabinet.py)，133 个公开方法，支持参数校验、中文说明、主题分组与中英文地名/海域检索）。
+基于 Victoria 3 `1.15.3` 简体中文版，目前已接入 **148 种操作 `kind`**（32 种内置核心操作 + [`bridge/controls.py`](bridge/controls.py) 下 116 种插件扩展控制），并全量接入[内阁 API](docs/agent.md#cabinet-api)（[`coach/cabinet.py`](coach/cabinet.py)，162 个公开方法，支持参数校验、中文说明、主题分组与中英文地名/海域检索）。
 
 ### 当前实机进展
 
-| 板块 | 已接 `kind` | 已实机跑通 | 当前边界 |
+| 板块 | 已接 `kind` | 实机进展 | 当前边界 |
 |---|---:|---|---|
-| 经济建造与内政（[`bridge/domestic_controls.py`](bridge/domestic_controls.py)） | 20 | 建造队列调序/撤单、官建与建筑停复产、自动扩建、补贴、消费税、降级、吞并州、停立法/机构、科研队列、重置 PM，20 项均实机生效 | 暂无已确认的执行断点 |
-| 军事陆海与将领（[`bridge/military_controls.py`](bridge/military_controls.py)） | 42 | 动员/复员、征召、兵种与将领、舰队任务、造舰与旗舰、`deploy_preview`/`deploy_front`/`deploy_status`；第 7 陆军已抵达西印度群岛前线，返程已上船 | `naval_mission_area` 的首次海区选择当前打不开；修船、召回、游戏速度等仍待触发或独立回读 |
-| 外交、条约与集团（[`bridge/foreign_controls.py`](bridge/foreign_controls.py)） | 14 | 条约发送与逐封答复、一般外交行动、退集团，以及俄国踢出黑山、普鲁士踢出不来梅 | 博弈表态、战争目标、殖民增长与集团原则升级尚缺可执行条件 |
-| 政务、人物与确认窗（[`bridge/civic_controls.py`](bridge/civic_controls.py)） | 11 | 人物互动、主动决议、日志按钮、贸易补助、通用确认窗答是/否 | 逐个集团暂存组阁当前未改写草案（整套 `reform` 可用）；破产待触发 |
-| 内置核心链路（[`bridge/actions.py`](bridge/actions.py)） | 32 | 14 类建筑扩建、PM、税薪军饷、关税、科研、立法、机构、整套改组、事件、外交与动员 | 与插件共存，统一进入同一份当期菜单 |
+| 经济建造与内政（[`bridge/domestic_controls.py`](bridge/domestic_controls.py)） | 20 | 建造队列调序/撤单、官建与建筑停复产、自动扩建、补贴、消费税、降级、吞并州、停立法/机构、科研队列、重置 PM，**20 项均实机生效** | 暂无已确认的执行断点 |
+| 军事陆海、将领与战争（`military`/`command`/`formation`/`objective`/`war`） | 50 | 动员/复员、征召、兵种与将领命令、舰队任务、造舰与旗舰、`deploy_front` 跨战线抵达、驻扎令行军、战略目标与和约提议/投降 | 未验驻扎抵达与目标撤销；`naval_mission_area` 首次海区选择受阻 |
+| 外交、条约、博弈与集团（`foreign`/`diplomacy` 宗主附属/`play`/`wargoal`） | 18 | 发起博弈、第三方中立、追加次要战争目标、条约收发、集团进退与踢人 | 追加目标只处理无需二次选参草案；战略利益区 1.15.3 未见手动绑定 |
+| 政务、组阁、人物与确认窗（`civic`/`diplomacy` 政党） | 13 | 同窗政党/独立集团组阁暂存并提交（英国 3→6、普鲁士 2→3）、人物互动、决议、日志、贸易补助、确认窗答是/否 | 只预演不提交时，关窗丢弃草案；破产待触发 |
+| 州法令、所有权、公司、运动与统一（[`bridge/m4_controls.py`](bridge/m4_controls.py)） | 14 | 州法令颁布/撤销、私有化开关、建筑国有化、公司授予特许权与解散、政治运动扶持/打压/停止，11 项已实机通过 | 公司成立、撤权及国家统一待条件 |
+| 录屏清场（[`bridge/screen_controls.py`](bridge/screen_controls.py)） | 1 | 收起政治面板，通知 5→0 | toast 无回读，普通弹窗关闭未独立验证 |
+| 内置核心链路（[`bridge/actions.py`](bridge/actions.py)） | 32 | 全量合法建筑按州发现与排建（英国 47 种）、PM、税薪军饷、关税、科研、立法、机构、整套改组、事件、外交与动员 | 与插件共存，统一进入同一份当期菜单 |
+| **合计** | **148** | **162 个公开方法，358 项回归通过** | 完整清单见[玩家操作总表](docs/capabilities.md#control-research) |
 
 ### 实机闭环与验证
 
-- **1839.1.1 英国局完整闭环**：正式采集得到 **4,031** 个当期选项，其中四大插件贡献 **2,572** 个（domestic 455、military 1,383、foreign 390、civic 344）。`Cabinet` 选出 **5 张跨板块整数票**（薪资、暂停建造、军团补给、转派预演、正式转派），`director` 执行后由新建桥独立重扫回读；薪资、施工暂停、补给优先级与转派在途状态均与选票一致。
+- **1839.1.1 英国局全链路验证**：最新正式采集产出 **6,182** 项英国菜单；跨板块整数票经 `Cabinet` 选票、`director` 执行并由新桥独立回读，已实机验证全建筑排建、州法令/所有权/公司/运动、将领作战命令、陆军驻扎与战略目标、同窗政党与无党籍集团组阁提交、发起外交博弈、追加战争目标及和约提议/投降。
 - **`deploy_front` ✅**：第 7 陆军已从印度洋领地前线抵达西印度群岛前线；后续调回印度洋领地时，回读显示已上船。部署预演与在途查询也通过 `Cabinet` 菜单和独立回读核验。
-- **260 项回归**：提供实际英国席位包时，`unittest` 全量 **260 项通过、零跳过**；修复了只读预演与状态查询的缺回执误报，以及即时改薪后沿用旧存档档位的问题。
+- **358 项回归**：提供实际英国席位包时，`unittest` 全量 **358 项通过、零跳过**。
 
 当前证据区分三类边界：
 
-- **当前交互路径受阻（尚未证实永久不可行）**：组阁草案未改、指定海区打不开。
-- **缺少可用脚本接口**：按州精确分配预备役、自由文本与复杂多步选择器、已结束海战损失列表等。
-- **1.15.3 机制不开放**：旧版手动商路等。
+- **当前交互路径受阻（尚未证实永久不可行）**：录屏清场（toast 无回读）、舰队首次指定海区打不开。
+- **缺少可用脚本接口**：按州精确分配预备役、战略利益区手动声明/撤销、自由文本与复杂多步选择器、已结束海战损失列表、拆分移交与海军登陆等。
+- **1.15.3 机制不开放**：旧版手动商路、自由给在审法案追加任意修正案等。
 
 完整清单见[玩家操作总表](docs/capabilities.md#blocked)。
 
@@ -99,7 +102,7 @@ python3 v3.py --ssh game-host run --months 1
 - [controls 扩展注册契约](docs/bridge.md#controls-registry)：扩展操作所需的 `KINDS` / `scan` / `execute` / `group`
 - [席位诊断与暂停预演](docs/bridge.md#controls)提供 `continuity`、`navigation`、`confirmation` 三个 JSON 输出命令
 - [模型与战报](docs/agent.md)：API 变量、单次全量决策格式与记忆规则
-- [内阁 API](docs/agent.md#cabinet-api)：119 种 `kind` / 133 个公开方法速查、四板块示例与 `Cabinet + director` 接管流程
+- [内阁 API](docs/agent.md#cabinet-api)：148 种 `kind` / 162 个公开方法速查、四板块示例与 `Cabinet + director` 接管流程
 - [多国模式](docs/multi-agent.md)：`--multi` 同局配置与隔离方式
 - [下一轮交接](NEXT_SESSION.md)记录 2B 收口结果与下一阶段两项工作
 

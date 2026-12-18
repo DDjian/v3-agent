@@ -5,7 +5,6 @@ import sys
 import time
 from .engine import TAGS
 from .actions import Action, catalogue_body, compile_action, local
-from .intel import BUILD_TYPES
 from .partner_desk import KINDS
 from .forms import event_panel, govt, pending
 from .intel import Turn
@@ -25,8 +24,17 @@ def collect(b,turn,include_gov=False):
     # When a plugin registers more seats, collect in reverse dispatch order.
     for tag in reversed(TAGS):
         b.select(tag,y,m)
-        payload=catalogue_body(tag,y,m,turn.partners,BUILD_TYPES)
-        rows=b.run(payload+pending(tag,y,m),local(tag,y,m),delay=1.44,timeout=14,panels=event_panel(tag,y,m))
+        payload=catalogue_body(tag,y,m,turn.partners)
+        def read():
+            return b.run(payload+pending(tag,y,m),local(tag,y,m),delay=1.44,
+                         timeout=14,panels=event_panel(tag,y,m))
+        rows=read()
+        expected=f'{tag}|seat|{turn.seats()[tag][0]}'
+        signals=[row for row in rows if row.startswith(tag+'|seat|')]
+        # Hot reload can emit a complete catalogue twice. Never discard a foreign row.
+        if len(signals)>1 and set(signals)=={expected} and all(row.startswith(tag+'|') for row in rows):
+            time.sleep(.75)
+            rows=read()
         if include_gov:
             rows+=govt(b,tag,y,m)
         seats[tag]=seat_for(turn,tag,rows)
@@ -80,8 +88,15 @@ def dispatch_orders(b,turn,p,reply):
             timeout=max(8,int(delay)+8)
             rows+=b.run(planned[tag],seat,delay,timeout=timeout)
         results={}
+        edits={i:a for i,a in enumerate(actions) if a.kind in controls.REFORM_EDITS
+               or a.kind=='interest_group_commit'}
         for i,a in enumerate(actions):
-            if controls.is_custom(a.kind):
+            if i in results:
+                continue
+            if i in edits and a.kind in controls.REFORM_EDITS:
+                from .reform_batch import execute_draft
+                results.update(execute_draft(b,tag,y,m,edits))
+            elif controls.is_custom(a.kind):
                 results[i]=controls.execute(b,tag,turn.date,a)
         if stances:
             post=play_stance.snapshot(b,tag,y,m)

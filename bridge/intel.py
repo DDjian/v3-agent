@@ -6,18 +6,6 @@ from pathlib import Path
 
 from .engine import TAGS
 from .partner_desk import PUBLIC_TAGS
-from .industry_desk import EXTRA
-
-BUILD_TYPES = (
-    "construction_sector", "iron_mine", "coal_mine", "logging_camp", "steel_mill",
-    "tooling_workshop", "railway", "port", "paper_mill", "university", "government_administration",
-    "wheat_farm", "rye_farm", "livestock_ranch", "fishing_wharf", "vineyard",
-    "textile_mill", "furniture_manufactory", "food_industry", "glassworks", "motor_industry",
-    "sulfur_mine", "lead_mine", "copper_mine", "chemical_plant", "shipyard", "sugar_plantation",
-    "arms_industry", "artillery_foundry", "munition_plant", "barrack", "conscription_center",
-    "naval_fortification", "naval_administration", "naval_logistics_center",
-    "army_logistics_center", "urban_center", *EXTRA,
-)
 
 
 def check(tag, date):
@@ -201,7 +189,7 @@ class Turn:
                     if value:self.colony_progress[sid]=round(float(value[1]),4)
         if options:
             buildings = _section(data, b"building_manager", b"building_ownership_manager")
-            for bid, block in _records(buildings, r"building=building_(?:" + "|".join(BUILD_TYPES) + r")\n"):
+            for bid, block in _records(buildings, r"building=building_([A-Za-z0-9_]+)\n"):
                 sid = int(_field(block, "state"))
                 state = self._states.get(sid)
                 if not state:
@@ -269,8 +257,9 @@ class Turn:
             out[target] = _queue(_block(block, key), self._states, cid)
         if self._options is not None:
             out["options"] = {}
-            for kind in BUILD_TYPES:
-                rows = self._options.get((cid, kind), ())
+            for (owner, kind), rows in sorted(self._options.items()):
+                if owner != cid:
+                    continue
                 if rows:
                     out["options"][kind] = [row[:] for row in sorted(rows, key=lambda r: (r[2] is None, -(r[2] or 0), r[3]))]
         return compact(out)

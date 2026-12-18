@@ -12,7 +12,6 @@ from .event_identity import parse_event
 from .actions import Action, TECH, LEVELS, BUDGET, TARIFFS
 from .mechanics import sector_cost, REGIONS
 from .industry_desk import observations, pm_menu, site_jobs
-from .intel import BUILD_TYPES
 from .staff import staff_report
 from .journal_desk import read_desk, plain
 from .partner_desk import offers
@@ -21,8 +20,25 @@ GOODS=("wood","iron","coal","grain","tools","paper","glass","fabric","clothes","
 _BUDGET_STATUS = {"tax": "tax_level", "civil": "salaries", "milpay": "mil_salaries"}
 
 
+def _interest_tiers(rows):
+    unique = {
+        (clean(region), active == '1', clean(tier))
+        for region, active, tier in (row.split('|', 2) for row in rows)
+    }
+    return [
+        {'region': region, 'active': active, 'tier': tier}
+        for region, active, tier in sorted(unique)
+    ]
+
+
 def _goods():
     return tuple(config.GOODS) if config.GOODS else GOODS
+
+
+def _building_states(data, regions):
+    """Every building type actually scanned, restricted to the seat's valid states."""
+    kinds = sorted(k[6:] for k in data if k.startswith("build_"))
+    return [(kind, {int(x) for x in data["build_" + kind]} & regions.keys()) for kind in kinds]
 
 
 def _live_budget_levels(data):
@@ -74,6 +90,12 @@ class Seat:
         if not all(first<=i<first+len(self.choices) for i in reply):
             raise ValueError("Invalid ID")
         actions=[self.choices[i-first] for i in reply]
+        from .controls import REFORM_EDITS
+        edits=[i for i,a in enumerate(actions) if a.kind in REFORM_EDITS]
+        if edits and any(a.kind in ('reform','interest_group_reset') or
+                         (a.kind=='interest_group_commit' and i<edits[-1])
+                         for i,a in enumerate(actions)):
+            raise ValueError("Finish government edits before committing; reset or presets require a separate draft")
         seen_ids=set()
         chosen=[]
         for i,a in zip(reply,actions):
@@ -106,6 +128,7 @@ def enrich(turn,tag,status,candidates,data,add,prices=None):
         status.setdefault('legislation',{}).update(days_left=integer('checkpoint'),
             percent={key:integer('law'+key) for key in ('Progress','SuccessChance','AdvanceChance','DebateChance','StallChance')})
     status['interests']=sorted({clean(x) for x in data['interest']})
+    status['interest_tiers']=_interest_tiers(data['interest_tier'])
     status['colonies']=[]
     for line in sorted(data['colony']):
         sid,days=line.split('|')
@@ -123,8 +146,7 @@ def enrich(turn,tag,status,candidates,data,add,prices=None):
         if sid in regions:region_stats[sid]=[infra,access,jobless]
     status['regions']={regions[sid]:stats for sid,stats in region_stats.items()}
     active={(kind,sid) for owner,kind,sid,*_ in turn.facilities.values() if owner==cid}
-    for kind in BUILD_TYPES:
-        valid={int(x) for x in data['build_'+kind]} & regions.keys()
+    for kind, valid in _building_states(data, regions):
         expand=[row for row in candidates.get(kind,[]) if row[-1] in valid]
         for name,levels,profit,sid in expand:
             add('build',kind,sid,name,levels,profit)

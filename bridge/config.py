@@ -16,7 +16,7 @@ TAGS = ["GBR"]
 plugin = None
 ROOT, GAME = DEFAULT_ROOT, None
 PROFILE, MOD, RUNS = ROOT / "profile", ROOT / "mod", ROOT / "rounds"
-METHODS, REGIONS, NATIVE, GOODS = {}, [], {}, []
+METHODS, REGIONS, NATIVE, GOODS, BUILDINGS = {}, [], {}, [], []
 CATALOGUE = {k: {} for k in ("law", "research", "institution")}
 
 
@@ -43,9 +43,24 @@ def load_tables(tables):
         target.update(tables[key])
     REGIONS[:] = tables["regions"]
     GOODS[:] = tables["goods"]
+    BUILDINGS[:] = discover_buildings(GAME) or sorted(set(tables.get("buildings") or ()))
     for group, mapping in CATALOGUE.items():
         mapping.clear()
         mapping.update(tables["catalogue"][group])
+
+
+def discover_buildings(game):
+    """Read every building type defined by the installed game, including enabled content files."""
+    if not game:
+        return []
+    root = Path(game) / "common/buildings"
+    if not root.is_dir():
+        return []
+    found = set()
+    for source in sorted(root.rglob("*.txt")):
+        text = re.sub(r"(?m)#.*$", "", source.read_text("utf-8-sig"))
+        found.update(re.findall(r"(?m)^building_([A-Za-z0-9_]+)\s*=\s*\{", text))
+    return sorted(found)
 
 
 def localization(game):
@@ -74,7 +89,9 @@ def extract_tables(game):
     goods = (game / "common/goods/00_goods.txt").read_text("utf-8-sig")
     data["goods"] = re.findall(r"(?m)^(\w+)\s*=\s*\{", goods)
     data["catalogue"] = localization(game)
-    if (not data["methods"] or not data["regions"] or not all(data["catalogue"].values())
+    data["buildings"] = discover_buildings(game)
+    if (not data["methods"] or not data["regions"] or not data["buildings"]
+            or not all(data["catalogue"].values())
             or set(data["goods"]) != set(data["native"]["base_price"])):
         raise ValueError("本机数据表或简中本地化不完整，请核对安装目录和版本")
     return data

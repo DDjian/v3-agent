@@ -85,7 +85,7 @@ decision = c.decision(
 <a id="cabinet-api"></a>
 ## `Cabinet` API 速查
 
-`Cabinet(packet)` 提供 **133 个公开方法**，覆盖全部 **119 种 `kind`**。其中 104 个是独立实现（含 4 个布尔包装），29 个是函数别名。除 `decision()`、`check()` 和查询方法外，动作方法都返回本期整数编号；查找失败、参数不合法或匹配不唯一时会抛出异常。
+`Cabinet(packet)` 提供 **162 个公开方法**，覆盖全部 **148 种 `kind`**（32 种内置核心 + 116 种插件）。其中 133 个是独立实现（含 4 个布尔包装），29 个是函数别名。除 `decision()`、`check()` 和查询方法外，动作方法都返回本期整数编号；查找失败、参数不合法或匹配不唯一时会抛出异常。
 
 ### 查询、匹配与出票
 
@@ -181,6 +181,28 @@ decision = c.decision(
 | `trade_subsidy` | `trade_subsidy(good, side, level)` |
 | `confirm_popup_yes` / `confirm_popup_no` | `confirm_popup_yes(description)` / `confirm_popup_no(description)`，或 `confirm_popup(description, accept=True/False)`；别名 `answer_confirmation` |
 | `declare_bankruptcy` | `declare_bankruptcy()` |
+
+### 州法令、所有权、公司、运动与统一：14 种插件 `kind`
+
+| `kind` | 方法 |
+|---|---|
+| `decree_add` / `decree_remove` | `decree_add(state_id, decree_key)` / `decree_remove(state_id, decree_key)` |
+| `privatize_on` / `privatize_off` / `nationalize_building` | `privatize_on(building_id)` / `privatize_off(building_id)` / `nationalize_building(building_id, levels)` |
+| `company_establish` / `company_disband` / `company_charter_grant` / `company_charter_revoke` | 同名方法 |
+| `movement_bolster` / `movement_suppress` / `movement_stop_bolster` / `movement_stop_suppress` | 同名方法 |
+| `form_country` | `form_country(formation_id, candidate_id=None)` |
+
+### 战令、驻扎、目标、外交战争与清屏：15 种插件 `kind`
+
+| `kind` | 方法 |
+|---|---|
+| `commander_order` | `commander_order(character_id, order_name)` |
+| `formation_station` / `strategic_objective` | `formation_station(selection, state_id, state_name)` / `strategic_objective(selection, state_id, state_name, desired)` |
+| `party_stage` / `party_unstage` | `party_stage(party_name)` / `party_unstage(party_name)`（同轮配 `interest_group_commit` 一次提交） |
+| `overlord_action` / `subject_action` | `overlord_action(action_type, other_tag, other_country_id, title=None)` / `subject_action(...)` |
+| `play_start` / `wargoal_add` | `play_start(other_tag=None, country_id=None, region=None, ...)` / `wargoal_add(play_fp=None, type_name=None, target_tag=None, draft_name=None)` |
+| `war_goal_set` / `war_propose` / `war_white_peace` / `war_accept_set` / `war_capitulate` | 同名方法 |
+| `screen_clear` | `screen_clear()` |
 
 ### 29 个别名一览
 

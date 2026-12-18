@@ -695,9 +695,11 @@ def glossary(brief: dict) -> dict:
     """Collect known codes that actually appear in one seat packet.
 
     Reads only the explicit packet fields: ``seat``, ``seats``, ``public``,
-    ``own.regions``, ``own.colonies``, ``own.diplomacy.upkeep``, military
-    front names and the location slots of ``actions``.  Action arrays are read
-    by their documented shape (build/pm/priority state, colonize state,
+    ``own.regions``, ``own.colonies``, ``own.state_decrees``,
+    ``own.building_ownership``, ``own.country_formations``,
+    ``own.diplomacy.upkeep``, military front names and the location slots of
+    ``actions``.  Action arrays are read by their documented shape
+    (build/pm/priority state, colonize state, decree state, country formation,
     diplomacy tag); event, journal and decision labels are never scanned as
     places.  Unknown values are skipped; the result is grouped and deduplicated.
     """
@@ -737,6 +739,17 @@ def glossary(brief: dict) -> dict:
         if isinstance(regions, dict):
             for state in regions:
                 add_key(state, "state")
+        for row in own.get("state_decrees") or ():
+            if isinstance(row, dict):
+                add_key(row.get("state_id"), "state")
+                add_name(row.get("state_name"), "state")
+        for row in own.get("building_ownership") or ():
+            if isinstance(row, dict):
+                add_key(row.get("state_id"), "state")
+        for row in own.get("country_formations") or ():
+            if isinstance(row, dict):
+                add_key(row.get("id"), "country")
+                add_name(row.get("name"), "country")
         colonies = own.get("colonies")
         if isinstance(colonies, list):
             for colony in colonies:
@@ -763,6 +776,10 @@ def glossary(brief: dict) -> dict:
                 add_key(choice[2], "state")
             elif kind == "priority" and len(choice) > 3:
                 add_key(choice[3], "state")
+            elif kind in ("decree_add", "decree_remove") and len(choice) > 1:
+                add_key(choice[1], "state")
+            elif kind == "form_country" and len(choice) > 1:
+                add_key(choice[1], "country")
             elif kind in ("colonize", "pause_colony", "resume_colony") and len(choice) > 1:
                 add_key(choice[1], "state")
             elif kind == "incorporate_state" and len(choice) > 2:

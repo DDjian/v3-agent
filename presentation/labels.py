@@ -51,6 +51,13 @@ NAMES = {
     'fishing_wharf':'渔业码头', 'vineyard':'葡萄园', 'glassworks':'玻璃厂', 'motor_industry':'动力机械厂',
     'sulfur_mine':'硫矿', 'lead_mine':'铅矿', 'copper_mine':'铜矿', 'chemical_plant':'化工厂',
     'shipyard':'造船厂', 'sugar_plantation':'甘蔗种植园', 'EAST_ANGLIA':'东盎格利亚', 'LANCASHIRE':'兰开夏',
+    'arms_industry':'军工厂', 'art_academy':'艺术学院', 'artillery_foundry':'火炮铸造厂',
+    'banana_plantation':'香蕉种植园', 'big_ben':'大本钟', 'coffee_plantation':'咖啡种植园',
+    'cotton_plantation':'棉花种植园', 'dye_plantation':'染料作物种植园', 'explosives_factory':'炸药厂',
+    'maize_farm':'玉米农场', 'munition_plant':'弹药厂', 'naval_administration':'海军部门',
+    'naval_fortification':'海防要塞', 'power_bloc_statue':'权力集团雕像', 'rice_farm':'水稻农场',
+    'silk_plantation':'丝绸种植园', 'tea_plantation':'茶叶种植园', 'tobacco_plantation':'烟草种植园',
+    'trade_center':'贸易中心', 'whaling_station':'捕鲸站',
     'HOME_COUNTIES':'伦敦周边', 'LOWLANDS':'苏格兰低地', 'LORRAINE':'洛林', 'RHINELAND':'莱茵兰',
     'ANHALT':'安哈尔特', 'BRANDENBURG':'勃兰登堡', 'EAST_PRUSSIA':'东普鲁士', 'LOWER_SILESIA':'下西里西亚',
     'DEI':'荷属东印度', 'BRU':'文莱', 'HERAT':'赫拉特', 'exempt_from_service':'免除服役',
@@ -59,6 +66,29 @@ NAMES = {
     'da_knowledge_sharing':'知识共享', 'da_evangelize':'传教', 'da_support_regime':'支持政权', 'da_overlord_grant_investment_rights':'授予投资权', 'AUVERGNE_LIMOUSIN':'奥弗涅-利穆赞', 'pm_sheep_farms':'养羊场',
     'pm_vertical_filing_cabinets':'立式文件柜', 'pm_atmospheric_engine_pump_building_iron_mine':'大气式蒸汽泵',
     'pm_no_hardwood':'停止硬木生产', 'pm_philosophy_department':'哲学系',
+    'decree_add':'颁布州法令', 'decree_remove':'撤销州法令',
+    'privatize_on':'开启建筑私有化', 'privatize_off':'关闭建筑私有化',
+    'nationalize_building':'国有化建筑', 'company_establish':'成立公司',
+    'company_disband':'解散公司', 'company_charter_grant':'授予公司特许权',
+    'company_charter_revoke':'撤销公司特许权', 'movement_bolster':'扶持政治运动',
+    'movement_suppress':'打压政治运动', 'movement_stop_bolster':'停止扶持运动',
+    'movement_stop_suppress':'停止打压运动', 'form_country':'推进国家组建/统一',
+    'screen_clear':'清理录屏画面', 'wargoal_add':'追加战争目标',
+    'commander_order':'调整指挥官命令', 'formation_station':'选中编制并驻扎',
+    'strategic_objective':'选中编制并调整战略目标',
+    'play_start':'发起外交博弈',
+    'interest_group_stage':'暂存独立集团', 'interest_group_unstage':'撤回独立集团',
+    'interest_group_commit':'提交本轮组阁草案', 'party_stage':'暂存入阁政党',
+    'party_unstage':'撤回入阁政党', 'overlord_action':'宗主国行动',
+    'subject_action':'附属国行动', 'war_goal_set':'勾选和约目标',
+    'war_propose':'提出和约', 'war_white_peace':'提出白和',
+    'war_accept_set':'表态和约', 'war_capitulate':'单方面投降',
+    'Advance':'推进', 'Defend':'防守', 'Blockade':'封锁', 'Patrol':'巡逻',
+    'Attack':'进攻', 'Hold':'驻守', 'Raid':'袭击', 'Train':'训练', 'Rest':'休整',
+    'attackers':'进攻方', 'defenders':'防守方',
+    'grant_autonomy':'授予自治', 'support_independence':'支持独立',
+    'grant_independence':'允许独立', 'increase_autonomy':'提高自治',
+    'decrease_autonomy':'降低自治',
 }
 def label(x):
     if x is None:
@@ -68,11 +98,60 @@ def label(x):
     if isinstance(x, str) and re.fullmatch(r'[A-Z0-9_]+#\d+', x):
         root, number = x.split('#')
         return NAMES.get(root, root) + '（#' + number + '）'
+    if isinstance(x, str) and x.startswith('building_'):
+        return NAMES.get(x, NAMES.get(x[9:], x))
     return NAMES.get(x, str(x))
 
 
 def action_text(choice, title=None):
     k, *v = choice
+    if k in ('decree_add', 'decree_remove'):
+        return f'{label(k)}：{label(v[0])} / {label(v[1])}'
+    if k in ('privatize_on', 'privatize_off'):
+        return f'{label(k)}：{label(v[0])}'
+    if k == 'nationalize_building':
+        return f'{label(k)}：{label(v[0])} / {v[1]} 级'
+    if k in ('company_establish', 'company_disband'):
+        return f'{label(k)}：{label(v[0])}'
+    if k in ('company_charter_grant', 'company_charter_revoke'):
+        return f'{label(k)}：{label(v[0])} / {label(v[1])}'
+    if k in ('movement_bolster', 'movement_suppress',
+             'movement_stop_bolster', 'movement_stop_suppress'):
+        return f'{label(k)}：{label(v[0])}'
+    if k == 'form_country':
+        if len(v) > 1:
+            candidate = label(v[1])
+            if str(candidate) != str(v[1]):
+                candidate = f'{candidate}（{v[1]}）'
+            return f'{label(k)}：{label(v[0])} / {candidate}'
+        return f'{label(k)}：{label(v[0])}'
+    if k == 'commander_order' and len(v) >= 2:
+        return f'{label(k)}：{label(v[0])} → {label(v[1])}'
+    if k == 'formation_station' and len(v) >= 3:
+        return f'{label(k)}：{v[0]} → {label(v[2])}'
+    if k == 'strategic_objective' and len(v) >= 4:
+        verb = '设置' if v[3] else '取消'
+        return f'{v[0]}：{verb}战略目标 {label(v[2])}'
+    if k == 'wargoal_add' and len(v) == 4:
+        return f'{label(k)}：{label(v[2])} · {label(v[1])} · {label(v[3])}'
+    if k == 'play_start' and len(v) >= 4:
+        return f'{label(k)}：对{label(v[0])}发起「{label(v[3])}」'
+    if k in ('party_stage', 'party_unstage'):
+        return f'{label(k)}：{label(v[0])}'
+    if k in ('overlord_action', 'subject_action') and len(v) >= 2:
+        target = label(v[1])
+        ident = f'（#{v[2]}）' if len(v) > 2 else ''
+        action = label(v[3]) if len(v) > 3 and v[3] else label(v[0])
+        return f'{label(k)}：对{target}{ident}执行「{action}」'
+    if k == 'war_goal_set' and len(v) >= 6:
+        desired = '勾选' if v[5] is True else '撤销'
+        return (f'{label(k)}：{label(v[0])}（{v[1]}） / {label(v[2])} / '
+                f'{label(v[3])}（{label(v[4])}）→ {desired}')
+    if k in ('war_propose', 'war_white_peace', 'war_capitulate') and len(v) >= 2:
+        return f'{label(k)}：{label(v[0])}（{v[1]}）'
+    if k == 'war_accept_set' and len(v) >= 3:
+        desired = '接受' if v[2] is True else '拒绝'
+        return f'{label(k)}：{label(v[0])}（{v[1]}）→ {desired}'
     if k == 'treaty_reply':
         return {'accept': '接受草案', 'decline': '拒绝草案'}.get(v[0], '答复待核')
     if k == 'play_stance':

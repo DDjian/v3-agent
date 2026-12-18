@@ -110,14 +110,14 @@ def group(action) -> Hashable | None: ...
 
 ### `KINDS`
 
-`KINDS` 是该模块拥有的操作类型集合。注册器会把四组并成总集合供 `controls.is_custom(kind)` 判断：
+`KINDS` 是该模块拥有的操作类型集合。注册器会把全部扩展模块并成总集合供 `controls.is_custom(kind)` 判断：
 
 - `scan()` 只允许追加 `KINDS` 内的动作；
 - `execute()` 必须能处理 `KINDS` 内的每一个类型；
 - 一个 `kind` 只归属一个模块，避免“扫描由 A 给出、执行被 B 抢先处理”；
 - 新增 `kind` 时同步补充 `coach/cabinet.py` 的字段映射、显示文案与测试，才能让 `Cabinet.find()`、`explain()` 和中文检索同样可用。
 
-当前 87 个插件类型分布为：domestic 20、military 42、foreign 14、civic 11。
+当前 116 个插件类型分布为：domestic 20、military 42、foreign 14、civic 11、m4 14、war 5、diplomacy 4、command 1、formation 1、objective 1、play 1、screen 1、wargoal 1。
 
 ### `scan(bridge, turn, seat)`
 

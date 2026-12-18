@@ -1,6 +1,7 @@
 """Translate seat-specific choices to the same game commands used in vanilla GUI scripts."""
 from __future__ import annotations
 from dataclasses import dataclass
+import re
 from .mechanics import REGIONS, difference
 from .engine import actor, and_, atom, at, console, context, emit, model, PAUSED, state
 from .journal_desk import BUTTON, DECISION, desk_rows, match_control, ok_buttons
@@ -83,6 +84,10 @@ def domestic_rows(record,rows):
     code+=rows('AccessStates','regional',combo('State.GetIDString',"'|'",fixed_int('State.GetInfrastructureBalance'),
         "'|'",fixed_int('State.GetMarketAccess',True),"'|'",'ToString_int64(State.GetNumUnemployedWorkingAdults)'))
     code+=rows('AccessInterests','interest','Interest.GetStrategicRegion.GetNameNoFormatting','Interest.IsActive')
+    tier=combo('StrategicRegion.GetNameNoFormatting',"'|'", "Select_CString(Interest.IsActive,'1','0')",
+               "'|'",'Country.GetCurrentInterestTierTypeIn(StrategicRegion.Self).GetNameNoFormatting')
+    code+=model('Country.AccessInterests',context('Interest.GetStrategicRegion',
+        record('interest_tier',tier,'StrategicRegion.IsValid')))
     code+=rows('AccessStates','colony',combo('State.GetIDString',"'|'",'ToString_int32(State.GetColonyProgressAsDays)'),
                'State.IsBeingColonized')
     code+=rows('AccessStates','paused_colony','State.GetIDString',and_('State.IsBeingColonized','State.IsColonizationPaused'))
@@ -102,8 +107,11 @@ def domestic_rows(record,rows):
                and_('Character.IsGeneral','Not(Character.IsBusy)',no_dialog(ASSIGN)))))
     return code+colony_rows(record)
 
-def catalogue_body(tag,y,m,targets,building_types):
+def catalogue_body(tag,y,m,targets,building_types=None):
     """Static binding names. No game text or model-supplied string is evaluated."""
+    if building_types is None:
+        from .config import BUILDINGS
+        building_types = BUILDINGS
     c=actor(tag)
     gate=local(tag,y,m)
     seq=iter(range(10000))
@@ -145,7 +153,9 @@ def catalogue_body(tag,y,m,targets,building_types):
     market='Market.GetGoodsSortedByBalance'
     market_size=record('market_size','ToString_int32(GetDataModelSize('+market+'))',delay=.38)
     body+=context("Country.GetCapital.GetMarket",model(market,prices)+market_size)
-    for typ in building_types:
+    for typ in dict.fromkeys(building_types):
+        if not re.fullmatch(r"[A-Za-z0-9_]+", typ):
+            raise ValueError("invalid building type")
         body+=rows('AccessStates','build_'+typ,'State.GetIDString',no_dialog(bld(typ)))
     for kind,(meth,prereq) in BUDGET.items():
         for lvl,tail in LEVELS.items():

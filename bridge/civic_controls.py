@@ -276,7 +276,7 @@ def _reform_run(b, tag, y, m, body, delay=.9, interactive=False):
     panel = source.replace(REFORM_MARKER, REFORM_MARKER + "\n" + body, 1)
     closing = state("cc_ig_close", and_(gate, REFORM_TAB),
         ["InformationPanelBar.ClosePanel"], delay + .35)
-    return b.run(opening + closing, gate, delay=delay + .65, timeout=30,
+    return b.run(opening + closing, gate, delay=delay + .65, timeout=max(30, delay + 10),
                  panels={REFORM_PANEL: panel})
 
 
@@ -758,8 +758,9 @@ def execute(b, tag, date, action):
 
 def group(action):
     kind, args = action.kind, action.args
-    if kind in ("interest_group_stage", "interest_group_unstage", "interest_group_reset",
-                "interest_group_commit"):
+    if kind in ("interest_group_stage", "interest_group_unstage"):
+        return ("government_ig", args[0])
+    if kind in ("interest_group_reset", "interest_group_commit"):
         return ("government",)
     if kind == "character_interact":
         return ("character", args[0], args[1])

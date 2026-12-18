@@ -1,4 +1,4 @@
-"""Offline cabinet coverage for the four plug-in control groups."""
+"""Offline cabinet coverage for all registered control groups."""
 from collections import Counter
 from copy import deepcopy
 import json
@@ -7,6 +7,7 @@ import sys
 from unittest import TestCase
 
 from bridge import controls
+from tests.test_m5_controls_product import EXPECTED_FIELDS as M5_FIELDS
 from coach.briefing import (
     TOPICS,
     _KINDS,
@@ -16,7 +17,7 @@ from coach.briefing import (
     decision_view,
     planning_view,
 )
-from coach.cabinet import Cabinet, CabinetLookupError, _CONTROL_KINDS, _FIELDS, _KIND_NAMES
+from coach.cabinet import Cabinet, CabinetLookupError, _CONTROL_KINDS, _FIELDS, _KIND_NAMES, _M4_KINDS
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -111,6 +112,9 @@ CONTROL_ARGS = {
     "confirm_popup_yes": ["确认改组政府"],
     "confirm_popup_no": ["确认改组政府"],
     "declare_bankruptcy": [],
+    "formation_station": ["1001;1002", "12", "约克"],
+    "strategic_objective": ["1001;1002", "12", "约克", True],
+    "play_start": ["FRA", 20, "法兰西岛", "夺取国家"],
 }
 CONTROL_IDS = {
     kind: number for number, (kind, _args) in enumerate(CONTROL_ARGS.items(), 1)
@@ -177,8 +181,9 @@ def full_packet():
 class Coverage(TestCase):
     def test_catalog_covers_every_registered_plugin_kind(self):
         registered = controls.kinds()
-        self.assertEqual(len(registered), 87)
-        self.assertEqual(set(CONTROL_ARGS), registered)
+        m6 = {"screen_clear", "wargoal_add"}
+        self.assertEqual(len(registered), 104 + len(M5_FIELDS) + len(m6))
+        self.assertEqual(set(CONTROL_ARGS) | _M4_KINDS | set(M5_FIELDS) | m6, registered)
         self.assertTrue(registered <= set(_FIELDS))
         self.assertTrue(registered <= set(_KIND_NAMES))
         self.assertEqual(_CONTROL_KINDS, registered)
@@ -188,7 +193,7 @@ class Coverage(TestCase):
 
     def test_every_kind_is_discoverable_explained_and_translated(self):
         cabinet = Cabinet(full_packet())
-        self.assertEqual(len(cabinet.ids), 87)
+        self.assertEqual(len(cabinet.ids), 90)
         for number, (kind, args) in enumerate(CONTROL_ARGS.items(), 1):
             with self.subTest(kind=kind):
                 self.assertEqual([x["id"] for x in cabinet.actions(kind=kind)], [number])
@@ -208,7 +213,7 @@ class Coverage(TestCase):
                 self.assertEqual(overview["ids"], [number])
 
     def test_topics_partition_all_controls_without_other_fallback(self):
-        allowed_other = {"game_speed", "confirm_popup_yes", "confirm_popup_no"}
+        allowed_other = {"game_speed", "confirm_popup_yes", "confirm_popup_no", "screen_clear"}
         for kind in controls.kinds():
             topic = _KIND_TOPIC[kind]
             if kind in allowed_other:
@@ -296,6 +301,14 @@ class Convenience(TestCase):
         self.assertEqual(c.commander_recruit(701, 201, "army"), 31)
         self.assertEqual(c.commander_assign(702, 401, "navy"), 32)
         self.assertEqual(c.commander_unassign(701), 33)
+        self.assertEqual(
+            c.formation_station("1001;1002", "12", "约克"),
+            CONTROL_IDS["formation_station"],
+        )
+        self.assertEqual(
+            c.strategic_objective("1001;1002", "12", "约克", True),
+            CONTROL_IDS["strategic_objective"],
+        )
         self.assertEqual(c.commander_promote(702), 34)
         self.assertEqual(c.commander_recruit_reserve(703), 35)
         self.assertEqual(c.unit_type_default(201, "Infantry", "Line Infantry"), 36)
@@ -353,6 +366,10 @@ class Convenience(TestCase):
         self.assertEqual(c.confirm_popup("确认改组政府"), 85)
         self.assertEqual(c.confirm_popup("确认改组政府", accept=False), 86)
         self.assertEqual(c.declare_bankruptcy(), 87)
+        self.assertEqual(
+            c.play_start("FRA", 20, "法兰西岛", "夺取国家"),
+            CONTROL_IDS["play_start"],
+        )
 
     def test_decision_keeps_original_ids(self):
         c = self.cabinet

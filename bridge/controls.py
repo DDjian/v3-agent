@@ -15,7 +15,10 @@ from __future__ import annotations
 import importlib
 import importlib.util
 
-GROUPS = ("domestic", "military", "foreign", "civic")
+GROUPS = ("domestic", "military", "foreign", "civic", "m4", "command", "diplomacy",
+          "war", "formation", "objective", "play", "screen", "wargoal")
+
+REFORM_EDITS = {"party_stage", "party_unstage", "interest_group_stage", "interest_group_unstage"}
 
 
 def _module_names():
@@ -45,6 +48,11 @@ def is_custom(kind):
 def scan(bridge, turn, seat):
     for module in modules():
         module.scan(bridge, turn, seat)
+    # Confirm is often disabled until the first edit in this same window.
+    kinds = {a.kind for a in seat.choices}
+    if kinds & REFORM_EDITS and "interest_group_commit" not in kinds:
+        from .actions import Action
+        seat.choices.append(Action("interest_group_commit", (False,)))
     if len(seat.choices) != len(set(seat.choices)):
         raise ValueError("Ambiguous control catalog")
 

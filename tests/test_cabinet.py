@@ -451,9 +451,11 @@ class RealSample(TestCase):
             self.assertTrue(cabinet.search(word), word)
         build = cabinet.build("建造部门", "苏格兰低地")
         self.assertIn("建造部门", cabinet.explain(build)["text"])
-        improve = cabinet.improve("法国")
-        self.assertIn("法国", cabinet.explain(improve)["text"])
-        decision = cabinet.decision([build, improve], line="real sample")
+        # The 1839 M2 packet offers rivalry with France, earlier packets offer improve.
+        diplomacy = (cabinet.improve("法国") if ["improve", "FRA"] in self.packet["actions"].values()
+                     else cabinet.foreign_action("rivalry", "法国"))
+        self.assertIn("法国", cabinet.explain(diplomacy)["text"])
+        decision = cabinet.decision([build, diplomacy], line="real sample")
         self.assertEqual(decision["seat"], "GBR")
         referee = Path(REAL_PACKET).with_name("referee.json")
         if referee.exists():
