@@ -145,6 +145,10 @@ _FIELDS.update({
 
     # military controls
     "disband_formation": ("service", "formation_id"),
+    "formation_create": ("service", "hq"),
+    "formation_split": ("source_id", "percent"),
+    "formation_transfer": ("source_id", "target_id", "percent"),
+    "naval_invasion": ("state_id", "state_name", "army_id", "fleet_id"),
     "deploy_front": ("army_id", "front_id", "fleet_id"),
     "deploy_preview": ("army_id", "front_id", "fleet_id"),
     "deploy_status": ("army_id", "front_id"),
@@ -250,7 +254,61 @@ _M4_FIELDS = {
     "form_country": ("formation_id", "candidate_id"),
 }
 _FIELDS.update(_M4_FIELDS)
+_M7_FIELDS = {
+    "play_start_state": (
+        "target_tag", "target_id", "state_id", "state", "play_key", "play_name",
+    ),
+    "play_start_return_state": (
+        "target_tag", "target_id", "state_id", "state",
+        "subject_tag", "subject_id", "subject_definition",
+        "play_key", "play_name",
+    ),
+    "wargoal_add_state": (
+        "play_fingerprint", "initiator_id", "target_id", "start",
+        "play_key", "play_name", "war_goal_type", "war_goal_name",
+        "draft_name", "holder_id", "holder_tag", "draft_target_id",
+        "draft_state_id", "article_type", "state_id", "state",
+    ),
+    "wargoal_add_goods": (
+        "play_fingerprint", "initiator_id", "target_id", "start",
+        "play_key", "play_name", "war_goal_type", "war_goal_name",
+        "draft_name", "holder_id", "holder_tag", "draft_target_id",
+        "draft_state_id", "article_type", "goods_key", "goods_name",
+        "quantity_milli",
+    ),
+    "treaty_send_state": (
+        "target_tag", "target_id", "side", "article_type", "article",
+        "first_id", "second_id", "state_id", "state",
+    ),
+    "treaty_send_goods": (
+        "target_tag", "target_id", "side", "article_type", "article",
+        "first_id", "second_id", "goods_key", "goods_name", "quantity_milli",
+    ),
+    "treaty_send_money": (
+        "target_tag", "target_id", "side", "article_type", "article",
+        "first_id", "second_id", "quantity_milli",
+    ),
+    "foreign_action_first_state": (
+        "action_type", "action", "first_tag", "first_id",
+        "second_tag", "second_id", "state_id", "state",
+        "state_owner_id", "state_owner_tag",
+    ),
+    "foreign_action_second_state": (
+        "action_type", "action", "first_tag", "first_id",
+        "second_tag", "second_id", "state_id", "state",
+        "state_owner_id", "state_owner_tag",
+    ),
+    "foreign_action_two_states": (
+        "action_type", "action", "first_tag", "first_id",
+        "second_tag", "second_id", "state_id", "state",
+        "state_owner_id", "state_owner_tag",
+        "second_state_id", "second_state",
+        "second_state_owner_id", "second_state_owner_tag",
+    ),
+}
+_FIELDS.update(_M7_FIELDS)
 _M4_KINDS = frozenset(_M4_FIELDS)
+_M7_KINDS = frozenset(_M7_FIELDS)
 _CORE_KINDS = frozenset({
     "build", "priority", "pm", "tariff", "improve", "damage", "stop_improve",
     "stop_damage", "increase_relations", "damage_relations", "rivalry", "embargo",
@@ -281,7 +339,10 @@ _KIND_NAMES = {
     "research_unlock": "解锁科技", "research_enqueue": "加入科研队列",
     "research_remove": "移出科研队列", "institution_stop": "停止机构投入",
     "law_stop": "停止立法", "incorporate_state": "合并地区",
-    "disband_formation": "解散编制", "deploy_front": "调往战线",
+    "disband_formation": "解散编制",
+    "formation_create": "新建编制", "formation_split": "拆分编制",
+    "formation_transfer": "移交编制人员", "naval_invasion": "发起海军登陆",
+    "deploy_front": "调往战线",
     "deploy_preview": "预演调往战线", "deploy_status": "查询战线部署",
     "mob_option": "切换动员选项", "mob_all": "全部动员", "demob_all": "全部解除动员",
     "raise_conscripts": "征召后备兵", "supply_priority": "调整补给优先级",
@@ -331,6 +392,16 @@ _KIND_NAMES = {
     "company_charter_revoke": "撤销公司特许权", "movement_bolster": "扶持政治运动",
     "movement_suppress": "打压政治运动", "movement_stop_bolster": "停止扶持运动",
     "movement_stop_suppress": "停止打压运动", "form_country": "推进国家组建/统一",
+    "play_start_state": "按州强制发起博弈",
+    "play_start_return_state": "强制发起归还附属国州博弈",
+    "wargoal_add_state": "追加选州战争目标",
+    "wargoal_add_goods": "追加商品战争目标",
+    "treaty_send_state": "发送选州条约",
+    "treaty_send_goods": "发送商品条约",
+    "treaty_send_money": "发送金额条约",
+    "foreign_action_first_state": "执行本方选州外交",
+    "foreign_action_second_state": "执行对方选州外交",
+    "foreign_action_two_states": "执行双州外交",
 }
 
 _VALUE_NAMES = {
@@ -438,6 +509,8 @@ _KIND_ALIASES.update({
     "战略目标": "strategic_objective", "设置战略目标": "strategic_objective",
     "取消战略目标": "strategic_objective",
     "海军任务": "naval_mission_create", "停止海军任务": "naval_mission_stop",
+    "创建编制": "formation_create", "拆编": "formation_split",
+    "转移编制": "formation_transfer", "海军登陆": "naval_invasion",
     "造船": "ship_queue", "造船厂暂停": "shipyard_pause", "造船厂恢复": "shipyard_resume",
     "旗舰": "ship_flagship", "修理舰船": "ship_repair", "退役舰船": "ship_decommission",
     "条约发送": "treaty_send", "发条约": "treaty_send",
@@ -463,6 +536,14 @@ _KIND_ALIASES.update({
     "撤销法令": "decree_remove", "私有化": "privatize_on",
     "国有化": "nationalize_building", "公司": "company_establish",
     "政治运动": "movement_bolster", "国家统一": "form_country",
+    "带州博弈": "play_start_state", "州博弈": "play_start_state",
+    "归还州博弈": "play_start_return_state",
+    "选州战争目标": "wargoal_add_state", "带商品战争目标": "wargoal_add_goods",
+    "选州条约": "treaty_send_state", "商品条约": "treaty_send_goods",
+    "金额条约": "treaty_send_money",
+    "本方选州外交": "foreign_action_first_state",
+    "对方选州外交": "foreign_action_second_state",
+    "双州外交": "foreign_action_two_states",
 })
 
 
@@ -481,6 +562,19 @@ def _codes(value, state=False):
 
 
 def _geo_kind(kind, field):
+    if kind in _M7_KINDS:
+        if field in (
+                "state", "state_id", "second_state", "second_state_id",
+                "draft_state_id", "second_state_name"):
+            return "state"
+        if field in (
+                "target_tag", "target_id", "holder_id", "holder_tag",
+                "subject_tag", "subject_id", "initiator_id",
+                "draft_target_id",
+                "first_tag", "first_id", "second_tag", "second_id",
+                "state_owner_id", "state_owner_tag",
+                "second_state_owner_id", "second_state_owner_tag"):
+            return "country"
     if field == "state":
         return "state"
     if kind in ("decree_add", "decree_remove") and field == "state_id":
@@ -489,6 +583,8 @@ def _geo_kind(kind, field):
         return "state"
     if kind in ("pause_colony", "resume_colony", "colony_growth_pause", "colony_growth_resume") \
             and field == "name":
+        return "state"
+    if kind == "naval_invasion" and field in ("state_id", "state_name"):
         return "state"
     if kind == "naval_mission_area" and field == "region":
         return "sea"
@@ -770,6 +866,20 @@ class Cabinet:
     def disband_formation(self, service, formation_id):
         return self.find("disband_formation", service=service, formation_id=formation_id)
 
+    def formation_create(self, service, hq):
+        return self.find("formation_create", service=service, hq=hq)
+
+    def formation_split(self, source_id, percent):
+        return self.find("formation_split", source_id=source_id, percent=percent)
+
+    def formation_transfer(self, source_id, target_id, percent):
+        return self.find("formation_transfer", source_id=source_id,
+                         target_id=target_id, percent=percent)
+
+    def naval_invasion(self, state_id, state_name, army_id, fleet_id):
+        return self.find("naval_invasion", state_id=state_id, state_name=state_name,
+                         army_id=army_id, fleet_id=fleet_id)
+
     def deploy_front(self, army_id, front_id, fleet_id):
         return self.find("deploy_front", army_id=army_id, front_id=front_id,
                          fleet_id=fleet_id)
@@ -997,6 +1107,51 @@ class Cabinet:
         return self.find("play_start",
                          **self._with({}, other_tag=other_tag, country_id=country_id,
                                       region=region, play_name=play_name))
+
+    def play_start_state(self, target=None, state=None, play=None, **params):
+        return self.find("play_start_state", **self._with(
+            params, target=target, state=state, play=play))
+
+    def play_start_return_state(self, target=None, state=None, subject=None,
+                                play=None, **params):
+        return self.find("play_start_return_state", **self._with(
+            params, target=target, state=state, subject=subject, play=play))
+
+    def wargoal_add_state(self, play=None, type=None, state=None, **params):
+        return self.find("wargoal_add_state", **self._with(
+            params, play=play, type=type, state=state))
+
+    def wargoal_add_goods(self, play=None, type=None, goods=None, **params):
+        return self.find("wargoal_add_goods", **self._with(
+            params, play=play, type=type, goods=goods))
+
+    def treaty_send_state(self, target=None, article=None, state=None, **params):
+        return self.find("treaty_send_state", **self._with(
+            params, target=target, article=article, state=state))
+
+    def treaty_send_goods(self, target=None, article=None, goods=None, **params):
+        return self.find("treaty_send_goods", **self._with(
+            params, target=target, article=article, goods=goods))
+
+    def treaty_send_money(self, target=None, article=None, quantity=None, **params):
+        return self.find("treaty_send_money", **self._with(
+            params, target=target, article=article, quantity=quantity))
+
+    def foreign_action_first_state(self, action=None, target=None, state=None,
+                                   **params):
+        return self.find("foreign_action_first_state", **self._with(
+            params, name=action, target=target, state=state))
+
+    def foreign_action_second_state(self, action=None, target=None, state=None,
+                                    **params):
+        return self.find("foreign_action_second_state", **self._with(
+            params, name=action, target=target, state=state))
+
+    def foreign_action_two_states(self, action=None, target=None, state=None,
+                                  second_state=None, **params):
+        return self.find("foreign_action_two_states", **self._with(
+            params, name=action, target=target, state=state,
+            second_state_name=second_state))
 
     def colony_growth_pause(self, state_id=None, name=None):
         return self.find("colony_growth_pause",
@@ -1302,11 +1457,13 @@ class Cabinet:
             return "需要确认" if value is True else "直接提交" if value is False else str(value)
 
         def military_name(ident, sections=("armies", "fleets", "fronts")):
+            for key in ("operations_controls", "military_controls"):
+                controls = self.own.get(key) or {}
+                for section in sections:
+                    for row in controls.get(section) or ():
+                        if str(row.get("id")) == str(ident):
+                            return str(row.get("name") or ident)
             controls = self.own.get("military_controls") or {}
-            for section in sections:
-                for row in controls.get(section) or ():
-                    if str(row.get("id")) == str(ident):
-                        return str(row.get("name") or ident)
             officers = controls.get("officers") or {}
             for rows in officers.values():
                 if isinstance(rows, list):
@@ -1327,6 +1484,42 @@ class Cabinet:
                 return owned
             return f"建筑 #{ident}"
 
+        def amount(value):
+            try:
+                milli = int(str(value))
+            except (TypeError, ValueError):
+                return str(value)
+            return f"{milli / 1000:.3f}".rstrip("0").rstrip(".")
+
+        if kind == "play_start_state" and len(v) >= 6:
+            return (f"{title}：对{country(v[0])}的{state(v[3])}"
+                    f"发起「{name(v[5])}」")
+        if kind == "play_start_return_state" and len(v) >= 9:
+            return (f"{title}：对{country(v[0])}发起"
+                    f"「{name(v[8])}」，{state(v[3])} → {country(v[4])}")
+        if kind == "wargoal_add_state" and len(v) >= 16:
+            return (f"{title}：{name(v[5])}（{country(v[1])} → {country(v[2])}）"
+                    f" / {name(v[7])} / {state(v[15])}")
+        if kind == "wargoal_add_goods" and len(v) >= 17:
+            return (f"{title}：{name(v[5])}（{country(v[1])} → {country(v[2])}）"
+                    f" / {name(v[7])} / {name(v[15])} {amount(v[16])}")
+        if kind == "treaty_send_state" and len(v) >= 9:
+            return (f"{title}：{country(v[0])} / {name(v[2])} / "
+                    f"{name(v[4])} / {state(v[8])}")
+        if kind == "treaty_send_goods" and len(v) >= 10:
+            return (f"{title}：{country(v[0])} / {name(v[2])} / "
+                    f"{name(v[4])} / {name(v[8])} {amount(v[9])}")
+        if kind == "treaty_send_money" and len(v) >= 8:
+            return (f"{title}：{country(v[0])} / {name(v[2])} / "
+                    f"{name(v[4])} / {amount(v[7])}")
+        if kind in ("foreign_action_first_state",
+                    "foreign_action_second_state") and len(v) >= 10:
+            side = "本国" if kind == "foreign_action_first_state" else "对方"
+            return (f"{title}：对{country(v[4])}执行「{name(v[1])}」，"
+                    f"选择{side}州 {state(v[7])}")
+        if kind == "foreign_action_two_states" and len(v) >= 14:
+            return (f"{title}：{country(v[2])} / {country(v[4])}，"
+                    f"执行「{name(v[1])}」：{state(v[7])} ↔ {state(v[11])}")
         if kind in ("decree_add", "decree_remove"):
             target = state(v[0]) if v else "未指定地区"
             decree = name(v[1]) if len(v) > 1 else "未指定法令"
@@ -1387,6 +1580,25 @@ class Cabinet:
         if kind == "disband_formation":
             service = name(v[0]) if v else "陆军"
             return f"{title}：{service}编制 {military_name(v[1] if len(v) > 1 else '?')}"
+        if kind == "formation_create":
+            service = name(v[0]) if v else "?"
+            hq = label(v[1]) if len(v) > 1 else "未指定总部"
+            return f"{title}：{service} → {hq}"
+        if kind == "formation_split":
+            source = military_name(v[0] if v else "?")
+            percent = v[1] if len(v) > 1 else "?"
+            return f"{title}：{source} → {percent}%"
+        if kind == "formation_transfer":
+            source = military_name(v[0] if v else "?")
+            target = military_name(v[1] if len(v) > 1 else "?")
+            percent = v[2] if len(v) > 2 else "?"
+            return f"{title}：{source} → {target}（{percent}%）"
+        if kind == "naval_invasion":
+            target = state(v[1]) if len(v) > 1 else (v[0] if v else "未指定州")
+            army = military_name(v[2] if len(v) > 2 else "?", ("armies",))
+            fleet = military_name(v[3] if len(v) > 3 else "?", ("fleets",))
+            ident = f"（#{v[0]}）" if v else ""
+            return f"{title}：{army} + {fleet} → {target}{ident}"
         if kind in ("deploy_front", "deploy_preview"):
             army = military_name(v[0] if v else "?")
             front = military_name(v[1] if len(v) > 1 else "?", ("fronts",))
@@ -1569,11 +1781,50 @@ class Cabinet:
                 if item is not None and str(item):
                     terms.append(str(item))
 
-        if field in ("state", "state_id"):
-            for row in self._rows(self.own.get("state_decrees")):
-                if str(row.get("state_id")) == raw and row.get("state_name"):
-                    shown = str(row["state_name"])
+        if field in ("state", "state_id", "state_name"):
+            operations = self.own.get("operations_controls") or {}
+            sources = [
+                self.own.get("state_decrees"),
+                operations.get("naval_invasion_targets"),
+                operations.get("existing_invasion_targets"),
+            ]
+            found = False
+            for source in sources:
+                for row in self._rows(source):
+                    names = [
+                        str(value) for value in (
+                            row.get("state_id"), row.get("state_name")
+                        ) if value is not None
+                    ]
+                    if raw not in names:
+                        continue
+                    if row.get("state_name"):
+                        shown = str(row["state_name"])
                     append(row.get("state_id"), row.get("state_name"))
+                    found = True
+                    break
+                if found:
+                    break
+        elif field in ("army_id", "fleet_id", "source_id", "target_id"):
+            sections = (
+                ("armies",) if field == "army_id" else
+                ("fleets",) if field == "fleet_id" else
+                ("armies", "fleets")
+            )
+            found = False
+            for key in ("operations_controls", "military_controls"):
+                controls = self.own.get(key) or {}
+                for section in sections:
+                    for row in self._rows(controls.get(section)):
+                        if str(row.get("id")) != raw:
+                            continue
+                        shown = str(row.get("name") or raw)
+                        append(row.get("id"), row.get("name"))
+                        found = True
+                        break
+                    if found:
+                        break
+                if found:
                     break
         elif field == "building_id":
             for row in self._rows(self.own.get("building_ownership")):
@@ -1699,6 +1950,77 @@ class Cabinet:
         fields = _FIELDS.get(kind, ())
         if name in fields:
             return name
+        if kind in _M7_KINDS:
+            if kind in ("play_start_state", "play_start_return_state"):
+                if name in ("target", "target_country", "country", "other",
+                            "目标", "目标国", "国家"):
+                    return "target_tag"
+                if name in ("cid", "country_id", "国家id", "国家编号"):
+                    return "target_id"
+                if name in ("play", "type", "name", "title", "play_name",
+                            "博弈", "博弈名"):
+                    return "play_name"
+                if name in ("play_type", "play_key", "博弈类型"):
+                    return "play_key"
+                if name in ("subject", "subject_country", "附属国", "归还给"):
+                    return "subject_tag"
+            if kind.startswith("wargoal_add_"):
+                if name in ("play", "name", "title", "play_name"):
+                    return "play_name"
+                if name in ("play_type", "play_key"):
+                    return "play_key"
+                if name in ("type", "war_goal_type", "目标类型"):
+                    return "war_goal_type"
+                if name in ("war_goal", "war_goal_name", "战争目标", "目标名"):
+                    return "war_goal_name"
+                if name in ("holder", "holder_id", "持有国id"):
+                    return "holder_id"
+                if name in ("holder_tag", "holder_country", "持有国"):
+                    return "holder_tag"
+                if name in ("article", "article_type", "条款类型"):
+                    return "article_type"
+                if name in ("target_country", "play_target"):
+                    return "target_id"
+                if name in ("good", "goods", "commodity", "商品", "商品名"):
+                    return "goods_key"
+                if name in ("quantity", "amount", "数量", "金额"):
+                    return "quantity_milli"
+            if kind.startswith("treaty_send_"):
+                if name in ("target", "target_country", "country", "other",
+                            "目标国", "国家"):
+                    return "target_tag"
+                if name in ("cid", "country_id", "国家id"):
+                    return "target_id"
+                if name in ("type", "type_key", "条款类型"):
+                    return "article_type"
+                if name in ("terms", "title", "条款名"):
+                    return "article"
+                if name in ("inbound", "outbound", "方向", "条约方向"):
+                    return "side"
+                if name in ("good", "goods", "commodity", "商品"):
+                    return "goods_key"
+                if name in ("quantity", "amount", "金额", "数量"):
+                    return "quantity_milli"
+            if kind.startswith("foreign_action_"):
+                if name in ("type", "key", "行动类型"):
+                    return "action_type"
+                if name in ("name", "title", "行动名"):
+                    return "action"
+                if name in ("country", "target", "target_country", "other",
+                            "目标国", "国家"):
+                    return "second_tag"
+                if name in ("cid", "country_id", "国家id"):
+                    return "second_id"
+                if name in ("first", "first_country", "本方", "第一国"):
+                    return "first_tag"
+                if name in ("second", "second_country", "对方", "第二国"):
+                    return "second_tag"
+                if name in ("state_name", "地区名", "州名"):
+                    return "state"
+                if name in ("second_state_name", "第二州名"):
+                    return "second_state"
+            if _FIELD_ALIASES.get(name) in fields:
+                return _FIELD_ALIASES[name]
         if kind in ("decree_add", "decree_remove"):
             if name in ("state", "state_name", "州", "地区", "地区名", "州名"):
                 return "state_id"
@@ -1777,6 +2099,32 @@ class Cabinet:
                 return "service"
             if name in ("id", "target_id"):
                 return "formation_id"
+        if kind == "formation_create":
+            if name in ("hq_name", "hq_key", "headquarters", "总部", "军区", "大本营"):
+                return "hq"
+            if name in ("kind", "type", "army_or_fleet"):
+                return "service"
+        if kind in ("formation_split", "formation_transfer"):
+            if name in ("formation", "formation_id", "source", "source_formation",
+                        "source_id", "源", "源编制", "源编制id"):
+                return "source_id"
+            if kind == "formation_transfer" and name in (
+                "target", "target_formation", "target_id", "destination", "dst",
+                "目标", "目标编制", "目标编制id",
+            ):
+                return "target_id"
+            if name in ("percent", "pct", "ratio", "比例", "百分比"):
+                return "percent"
+        if kind == "naval_invasion":
+            if name in ("sid", "state_id", "州id", "地区id"):
+                return "state_id"
+            if name in ("state", "state_name", "region", "province",
+                        "州", "地区", "州名", "地区名"):
+                return "state_name"
+            if name in ("army", "army_id", "army_name", "军团", "军团id", "军团名"):
+                return "army_id"
+            if name in ("fleet", "fleet_id", "fleet_name", "舰队", "舰队id", "舰队名"):
+                return "fleet_id"
         if kind == "recruit_unit":
             if name in ("building", "building_name"):
                 return "building_id"

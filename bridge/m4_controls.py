@@ -22,7 +22,7 @@ KINDS = frozenset({
 })
 
 COMPANIES_PANEL = "companies_panel.gui"
-COMPANIES_ITEM_ANCHOR = "potential_company_item = {}"
+COMPANIES_ITEM_ANCHOR = "type potential_company_item = flowcontainer {"
 
 
 def _cat(*fields):
@@ -133,7 +133,7 @@ def _charter_active():
 
 
 def _companies_panel_patch(item_state):
-    """Put one CompanyType probe inside the retail companies-panel item context."""
+    """Put one CompanyType probe inside the stock companies-panel item template."""
     from . import config
     if config.GAME is None:
         return None
@@ -310,6 +310,14 @@ def _ownership_read(b, tag, y, m, building_id=None, nationalize_level=None):
 def _companies_read(b, tag, y, m):
     gate = local(tag, y, m)
     create = "GetPlayer.CreateCompany(CompanyType.Self)"
+    slots = state(
+        "m4_r_company_slots",
+        gate,
+        [emit("m4_r_company_slots|", _cat(
+            "ToString_int32(GetPlayer.GetNumCompanies)", "'|'",
+            "ToString_int32(GetPlayer.GetMaxNumCompanies)"))],
+        .08,
+    )
     available = state(
         "m4_r_company_available",
         and_(gate, f"IsValid({create})"),
@@ -317,14 +325,17 @@ def _companies_read(b, tag, y, m):
             "CompanyType.GetKey", "'|'", "CompanyType.GetNameNoFormatting"))],
         .12,
     )
-    companies = state(
-        "m4_r_company",
-        and_(gate, "Company.GetCountry.IsLocalPlayer"),
-        [emit("m4_r_company|", _cat(
-            "Company.GetCompanyType.GetKey", "'|'",
-            "Company.GetNameNoFormatting", "'|'",
-            _bit("IsValid(GetPlayer.RemoveCompany(Company.GetCompanyType))")))],
-        .12,
+    companies = context(
+        "Company.GetCompanyType",
+        state(
+            "m4_r_company",
+            and_(gate, "Company.GetCountry.IsLocalPlayer"),
+            [emit("m4_r_company|", _cat(
+                "Company.GetCompanyType.GetKey", "'|'",
+                "Company.GetNameNoFormatting", "'|'",
+                _bit("IsValid(GetPlayer.RemoveCompany(CompanyType.Self))")))],
+            .12,
+        ),
     )
     charters = model(
         "GetCompanyCharterTypes",
@@ -341,7 +352,7 @@ def _companies_read(b, tag, y, m):
             .12,
         ),
     )
-    established = model("AccessPlayer.GetCompanies", companies + charters)
+    established = slots + model("AccessPlayer.GetCompanies", companies + charters)
     panel = _companies_panel_patch(available)
     if panel is None:
         rows = b.run(
@@ -360,7 +371,12 @@ def _companies_read(b, tag, y, m):
             timeout=30,
             panels={COMPANIES_PANEL: panel},
         )
-    output = {"available": [], "established": []}
+    slot_rows = _rows(rows, "m4_r_company_slots|")
+    slot_info = None
+    if slot_rows:
+        used, maximum = map(int, slot_rows[-1].split("|", 1))
+        slot_info = {"used": used, "max": maximum, "free": maximum - used}
+    output = {"slots": slot_info, "available": [], "established": []}
     for value in _rows(rows, "m4_r_company_available|"):
         key, name = value.split("|", 1)
         output["available"].append({"key": key, "name": name})
@@ -623,6 +639,14 @@ def scan(b, turn, seat):
     ))
 
     create = "GetPlayer.CreateCompany(CompanyType.Self)"
+    company_slots = state(
+        "m4_s_company_slots",
+        gate,
+        [emit("m4_s_company_slots|", _cat(
+            "ToString_int32(GetPlayer.GetNumCompanies)", "'|'",
+            "ToString_int32(GetPlayer.GetMaxNumCompanies)"))],
+        .08,
+    )
     company_available = state(
         "m4_s_company_available",
         and_(gate, f"IsValid({create})"),
@@ -630,16 +654,19 @@ def scan(b, turn, seat):
             "CompanyType.GetKey", "'|'", "CompanyType.GetNameNoFormatting"))],
         .10,
     )
-    established = model(
+    established = company_slots + model(
         "AccessPlayer.GetCompanies",
-        state(
-            "m4_s_company",
-            and_(gate, "Company.GetCountry.IsLocalPlayer"),
-            [emit("m4_s_company|", _cat(
-                "Company.GetCompanyType.GetKey", "'|'",
-                "Company.GetNameNoFormatting", "'|'",
-                _bit("IsValid(GetPlayer.RemoveCompany(Company.GetCompanyType))")))],
-            .10,
+        context(
+            "Company.GetCompanyType",
+            state(
+                "m4_s_company",
+                and_(gate, "Company.GetCountry.IsLocalPlayer"),
+                [emit("m4_s_company|", _cat(
+                    "Company.GetCompanyType.GetKey", "'|'",
+                    "Company.GetNameNoFormatting", "'|'",
+                    _bit("IsValid(GetPlayer.RemoveCompany(CompanyType.Self))")))],
+                .10,
+            ),
         )
         + model(
             "GetCompanyCharterTypes",
@@ -825,7 +852,12 @@ def scan(b, turn, seat):
         for row in buildings
     ]
 
-    companies = {"available": [], "established": []}
+    slot_rows = _rows(rows, "m4_s_company_slots|")
+    slot_info = None
+    if slot_rows:
+        used, maximum = map(int, slot_rows[-1].split("|", 1))
+        slot_info = {"used": used, "max": maximum, "free": maximum - used}
+    companies = {"slots": slot_info, "available": [], "established": []}
     for value in _rows(rows, "m4_s_company_available|"):
         key, name = value.split("|", 1)
         companies["available"].append({"key": key, "name": name})
@@ -837,6 +869,7 @@ def scan(b, turn, seat):
             "id": key,
             "key": key,
             "name": name,
+            "can_disband": can_disband == "1",
             "charters": [],
         }
         companies["established"].append(row)

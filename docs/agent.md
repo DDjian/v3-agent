@@ -38,6 +38,8 @@ director.collect()
 4. **执行**：裁判侧运行 `python -B v3.py play`。核心入口是 `director.dispatch_orders()`：它用 `referee.validate()` 复核编号、同帧互斥、到期事件等隐藏规则，再交给原生命令编译器或 `controls.execute()`。
 5. **回读**：`result.json` 记录执行结果；需要独立证明时，新建 `Bridge` 再调用 `director.collect()`，对比前后席位、日期和公开字段，不把“已点击”当作成功。
 
+对方需要答复的提议，先记为待答，等契约生效后再调整策略。公司操作也要重新采集：解散后按新菜单选择 `company_establish`，空槽只代表容量，候选公司仍须满足游戏条件。不得复用旧菜单编号。
+
 `Cabinet` 不连接游戏、不联网，也不发命令。它检查的是当期可见菜单；隐藏冲突组、存档日期和游戏身份仍由 `director` 与 `referee` 在提交时复核。
 
 ### 最小决策代码
@@ -85,7 +87,7 @@ decision = c.decision(
 <a id="cabinet-api"></a>
 ## `Cabinet` API 速查
 
-`Cabinet(packet)` 提供 **162 个公开方法**，覆盖全部 **148 种 `kind`**（32 种内置核心 + 116 种插件）。其中 133 个是独立实现（含 4 个布尔包装），29 个是函数别名。除 `decision()`、`check()` 和查询方法外，动作方法都返回本期整数编号；查找失败、参数不合法或匹配不唯一时会抛出异常。
+`Cabinet(packet)` 提供 **176 个公开方法**，覆盖全部 **162 种 `kind`**（32 种内置核心 + 130 种插件）。其中 147 个是独立实现（含 4 个布尔包装），29 个是函数别名。除 `decision()`、`check()` 和查询方法外，动作方法都返回本期整数编号；查找失败、参数不合法或匹配不唯一时会抛出异常。
 
 ### 查询、匹配与出票
 
@@ -139,13 +141,18 @@ decision = c.decision(
 | `law_stop` | `stop_law(law=None)`；别名 `law_stop` |
 | `incorporate_state` | `incorporate_state(state_id=None, state=None)` |
 
-### 陆军、海军与将领：42 种插件 `kind`
+### 陆军、海军与将领：46 种插件 `kind`
+
+英国实测中，`formation_create("army", "南印度")` 对应当期第 3383 票。新桥读到新增陆军 50331742，兵力为零。需要调入现役部队时，应重新采集，再按新编制 ID 查询移交票。
 
 | `kind` | 方法 |
 |---|---|
 | `deploy_front` | `deploy_front(army_id, front_id, fleet_id)`；别名 `deploy` |
 | `deploy_preview` / `deploy_status` | `deploy_preview(army_id, front_id, fleet_id)` / `deploy_status(army_id, front_id=None)` |
 | `disband_formation` | `disband_formation(service, formation_id)` |
+| `formation_create` | `formation_create(service, hq)`，军种为 `army` 或 `fleet`，按总部创建空编制 |
+| `formation_split` / `formation_transfer` | `formation_split(source_id, percent)` / `formation_transfer(source_id, target_id, percent)`；按当期比例票选择，以实际转移数为准 |
+| `naval_invasion` | `naval_invasion(state_id, state_name, army_id, fleet_id)`；提交后还需筹备 |
 | `mob_all` / `demob_all` | `mobilize_all()` / `demobilize_all()`；别名 `mob_all` / `demob_all` |
 | `mob_option` | `mobilize_option(army_id, group, option)` |
 | `raise_conscripts` / `supply_priority` / `borrow_setting` | 同名方法，参数为 `army_id` 及其目标值 |
@@ -158,11 +165,19 @@ decision = c.decision(
 | `ship_flagship` / `ship_unflagship` / `ship_repair` / `ship_decommission` / `ship_retrofit` / `ship_cancel_retrofit` | 同名方法，或统一用 `ship_action(action, fleet_id, ship)` |
 | `fleet_recall` / `fleet_replace_lost` / `game_speed` | 同名方法 |
 
-### 外交、条约、博弈与集团：14 种插件 `kind`
+### 外交、条约、博弈与集团：24 种插件 `kind`
+
+`play_start_state` 和 `play_start_return_state` 会尝试**强制发起博弈**，跳过普通索求，不调用人情。只在愿意立即进入博弈时选票；发令后须核对新增博弈与要求中的州。
+
+月度扫描默认读取州博弈、追加要求和可签约对象。默认简报以及包含外交或军事专题的简报都会保留 `own.m7_diplomacy`。即使没有票，也可查看其中的 `signable` 和 `errors`，区分没有候选和读取失败。带参条约会逐个打开编辑器；采集前设置 `V3_TREATY_TARGETS=NET,BEL` 可展开指定对象，`*` 展开全部可签约对象。`V3_STATE_ACTIONS=1` 单独启用尚未实机跑通的选州外交读取。两项均须重新采集；缺票时不能自行填入参数或沿用上轮编号。
 
 | `kind` | 方法 |
 |---|---|
 | `treaty_send` | `treaty_send(country, article, side="mutual", *, country_id=None, region=None, title=None)` |
+| `play_start_state` / `play_start_return_state` | `play_start_state(target, state, play)` / `play_start_return_state(target, state, subject, play)` |
+| `wargoal_add_state` / `wargoal_add_goods` | `wargoal_add_state(play, type, state)` / `wargoal_add_goods(play, type, goods)` |
+| `treaty_send_state` / `treaty_send_goods` / `treaty_send_money` | 同名方法，依次传目标国、条款名和州名、商品或金额。用 `side` 区分方向，`quantity` 对应菜单中的 `quantity_milli`（千分之一单位） |
+| `foreign_action_first_state` / `foreign_action_second_state` / `foreign_action_two_states` | 同名方法，传行动名、目标国、州；双州票按本国州、对方州的顺序传入 |
 | `treaty_accept` / `treaty_decline` | `accept_treaty(name, fingerprint=None)` / `decline_treaty(name, fingerprint=None)`，或 `treaty_reply(name, reply="accept", fingerprint=None)`；别名 `reply_treaty` |
 | `play_support_initiator` / `play_support_target` / `play_declare_neutral` / `play_yield` | `support_initiator(...)` / `support_target(...)` / `declare_neutral(...)` / `yield_play(...)`，或 `play_action(action, ...)`；前三项另有与 `kind` 同名的函数别名，`play_yield` 无同名别名 |
 | `wargoal_primary` | `wargoal_primary(name=None, play_fingerprint=None, fingerprint=None)` |

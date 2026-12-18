@@ -78,7 +78,7 @@ class EventIdentity(TestCase):
         self.assertEqual(now['drafts'],[{'seat':'GBR','from':3,'to':1}])
         self.assertEqual(now['events'],[dict(self.a,watch_title='示例')])
         code=monitor.watch_body(1836,6,{'GBR':now['events']},'flag')
-        for text in ('GetDataModelSize','GetIndexInDataModel','GetState.GetIDString','GetCurrentDateWithDiff'):
+        for text in ('GetDataModelSize','GetIndexInDataModel','ToString_int32(Event.GetState.GetID)','GetCurrentDateWithDiff'):
             self.assertIn(text,code)
         self.assertEqual(code.count('test.3'),1)
         self.assertNotIn('test.3',monitor.watch_body(1836,6,{'GBR':{'test.3'}},'flag'))

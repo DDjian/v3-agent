@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 from unittest import TestCase
 
-from bridge import controls
+from bridge import controls, m7_diplomacy_controls as m7
 from tests.test_m5_controls_product import EXPECTED_FIELDS as M5_FIELDS
 from coach.briefing import (
     TOPICS,
@@ -115,6 +115,10 @@ CONTROL_ARGS = {
     "formation_station": ["1001;1002", "12", "约克"],
     "strategic_objective": ["1001;1002", "12", "约克", True],
     "play_start": ["FRA", 20, "法兰西岛", "夺取国家"],
+    "formation_create": ["army", "东欧"],
+    "formation_split": ["201", 50],
+    "formation_transfer": ["201", "202", 50],
+    "naval_invasion": [926, "澳门", "201", "401"],
 }
 CONTROL_IDS = {
     kind: number for number, (kind, _args) in enumerate(CONTROL_ARGS.items(), 1)
@@ -142,6 +146,16 @@ def full_packet():
                     "unassigned_generals": [{"id": "701", "name": "亨利 哈丁"}],
                     "unassigned_admirals": [{"id": "702", "name": "约翰 科尔伯恩"}],
                 },
+            },
+            "operations_controls": {
+                "armies": [
+                    {"id": "201", "name": "本土军团"},
+                    {"id": "202", "name": "远征军团"},
+                ],
+                "fleets": [{"id": "401", "name": "皇家舰队"}],
+                "naval_invasion_targets": [
+                    {"state_id": "926", "state_name": "澳门", "country": "POR"},
+                ],
             },
             "construction_paused": False,
             "research_queue": [],
@@ -182,8 +196,11 @@ class Coverage(TestCase):
     def test_catalog_covers_every_registered_plugin_kind(self):
         registered = controls.kinds()
         m6 = {"screen_clear", "wargoal_add"}
-        self.assertEqual(len(registered), 104 + len(M5_FIELDS) + len(m6))
-        self.assertEqual(set(CONTROL_ARGS) | _M4_KINDS | set(M5_FIELDS) | m6, registered)
+        self.assertEqual(len(registered), 108 + len(M5_FIELDS) + len(m6) + len(m7.KINDS))
+        self.assertEqual(
+            set(CONTROL_ARGS) | _M4_KINDS | set(M5_FIELDS) | m6 | set(m7.KINDS),
+            registered,
+        )
         self.assertTrue(registered <= set(_FIELDS))
         self.assertTrue(registered <= set(_KIND_NAMES))
         self.assertEqual(_CONTROL_KINDS, registered)
@@ -193,7 +210,7 @@ class Coverage(TestCase):
 
     def test_every_kind_is_discoverable_explained_and_translated(self):
         cabinet = Cabinet(full_packet())
-        self.assertEqual(len(cabinet.ids), 90)
+        self.assertEqual(len(cabinet.ids), 94)
         for number, (kind, args) in enumerate(CONTROL_ARGS.items(), 1):
             with self.subTest(kind=kind):
                 self.assertEqual([x["id"] for x in cabinet.actions(kind=kind)], [number])
@@ -289,6 +306,25 @@ class Convenience(TestCase):
     def test_military_helpers(self):
         c = self.cabinet
         self.assertEqual(c.disband_formation("army", 201), 21)
+        self.assertEqual(c.formation_create("army", "东欧"),
+                         CONTROL_IDS["formation_create"])
+        self.assertEqual(c.formation_split(201, 50),
+                         CONTROL_IDS["formation_split"])
+        self.assertEqual(c.formation_transfer(201, 202, 50),
+                         CONTROL_IDS["formation_transfer"])
+        self.assertEqual(c.naval_invasion(926, "澳门", 201, 401),
+                         CONTROL_IDS["naval_invasion"])
+        self.assertEqual(c.find("formation_split", source_id="本土军团"),
+                         CONTROL_IDS["formation_split"])
+        self.assertEqual(
+            c.find("formation_transfer", source_id="本土军团", target_id="远征军团"),
+            CONTROL_IDS["formation_transfer"],
+        )
+        self.assertEqual(
+            c.find("naval_invasion", state_name="澳门", army_id="本土军团",
+                   fleet_id="皇家舰队"),
+            CONTROL_IDS["naval_invasion"],
+        )
         self.assertEqual(c.deploy_front(201, 301, 401), 22)
         self.assertEqual(c.deploy_preview(201, 301, 401), 23)
         self.assertEqual(c.deploy_status(201, 301), 24)

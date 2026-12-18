@@ -15,8 +15,9 @@ from __future__ import annotations
 import importlib
 import importlib.util
 
-GROUPS = ("domestic", "military", "foreign", "civic", "m4", "command", "diplomacy",
-          "war", "formation", "objective", "play", "screen", "wargoal")
+GROUPS = ("domestic", "military", "operations", "foreign", "civic", "m4", "command",
+          "diplomacy", "war", "formation", "objective", "play", "screen", "wargoal",
+          "m7_diplomacy")
 
 REFORM_EDITS = {"party_stage", "party_unstage", "interest_group_stage", "interest_group_unstage"}
 

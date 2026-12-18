@@ -455,7 +455,18 @@ class RealSample(TestCase):
         diplomacy = (cabinet.improve("法国") if ["improve", "FRA"] in self.packet["actions"].values()
                      else cabinet.foreign_action("rivalry", "法国"))
         self.assertIn("法国", cabinet.explain(diplomacy)["text"])
-        decision = cabinet.decision([build, diplomacy], line="real sample")
+        # Real scans can include several pending events with multiple options.
+        answers = {}
+        for item in cabinet.actions(kind="event"):
+            answers.setdefault(item["args"][0], item["id"])
+        for event in cabinet.own.get("events", ()):
+            if event.get("due") and not event.get("separate_review") and event["id"] not in answers:
+                answers[event["id"]] = cabinet.find("allow_expiry", event=event["id"])
+        if answers:
+            with self.assertRaisesRegex(ValueError, "请逐一处理"):
+                cabinet.decision([build, diplomacy])
+        decision = cabinet.decision([build, diplomacy, *answers.values()], line="real sample")
+        self.assertCountEqual([a[1] for a in decision["chosen"][2:]], answers.keys())
         self.assertEqual(decision["seat"], "GBR")
         referee = Path(REAL_PACKET).with_name("referee.json")
         if referee.exists():

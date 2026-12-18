@@ -41,6 +41,9 @@ NAMES = {
     'defensive_pact':'共同防御', 'alliance':'同盟', 'trade_privilege':'贸易特权', 'military_assistance':'军事援助',
     'foreign_investment_rights':'海外投资权', 'colony':'殖民地', 'tribute':'纳贡', 'tributary':'朝贡国',
     'mobilize':'动员', 'demobilize':'解除动员', 'assign':'调任', 'promote':'晋升', 'priority':'调整建造顺序',
+    'army':'陆军', 'fleet':'舰队', 'navy':'海军',
+    'formation_create':'新建编制', 'formation_split':'拆分编制',
+    'formation_transfer':'移交编制人员', 'naval_invasion':'发起海军登陆',
     'decision':'决议', 'journal':'日志', 'build':'排建', 'tariff':'关税', 'very_low':'极低', 'low':'低',
     'medium':'中', 'high':'高', 'very_high':'极高', 'iron':'铁', 'steel':'钢', 'paper':'纸', 'coal':'煤',
     'tools':'工具', 'wood':'木材', 'grain':'谷物', 'fabric':'布料', 'engines':'发动机', 'glass':'玻璃',
@@ -77,6 +80,16 @@ NAMES = {
     'commander_order':'调整指挥官命令', 'formation_station':'选中编制并驻扎',
     'strategic_objective':'选中编制并调整战略目标',
     'play_start':'发起外交博弈',
+    'play_start_state':'按州强制发起博弈',
+    'play_start_return_state':'强制发起归还附属国州博弈',
+    'wargoal_add_state':'追加选州战争目标',
+    'wargoal_add_goods':'追加商品战争目标',
+    'treaty_send_state':'发送选州条约',
+    'treaty_send_goods':'发送商品条约',
+    'treaty_send_money':'发送金额条约',
+    'foreign_action_first_state':'执行本方选州外交',
+    'foreign_action_second_state':'执行对方选州外交',
+    'foreign_action_two_states':'执行双州外交',
     'interest_group_stage':'暂存独立集团', 'interest_group_unstage':'撤回独立集团',
     'interest_group_commit':'提交本轮组阁草案', 'party_stage':'暂存入阁政党',
     'party_unstage':'撤回入阁政党', 'overlord_action':'宗主国行动',
@@ -105,6 +118,36 @@ def label(x):
 
 def action_text(choice, title=None):
     k, *v = choice
+    def amount(value):
+        try:
+            milli = int(str(value))
+        except (TypeError, ValueError):
+            return str(value)
+        return f'{milli / 1000:.3f}'.rstrip('0').rstrip('.')
+
+    if k == 'play_start_state' and len(v) >= 6:
+        return f'{label(k)}：对{label(v[0])}的{label(v[3])}发起「{label(v[5])}」'
+    if k == 'play_start_return_state' and len(v) >= 9:
+        return (f'{label(k)}：对{label(v[0])}发起「{label(v[8])}」，'
+                f'{label(v[3])} → {label(v[4])}')
+    if k in ('wargoal_add_state', 'wargoal_add_goods') and len(v) >= 16:
+        tail = label(v[15]) if k == 'wargoal_add_state' else (
+            f'{label(v[15])} {amount(v[16])}')
+        return f'{label(k)}：{label(v[5])} · {label(v[7])} · {tail}'
+    if k == 'treaty_send_state' and len(v) >= 9:
+        return f'{label(k)}：{label(v[0])} / {label(v[2])} / {label(v[4])} / {label(v[8])}'
+    if k == 'treaty_send_goods' and len(v) >= 10:
+        return (f'{label(k)}：{label(v[0])} / {label(v[2])} / '
+                f'{label(v[4])} / {label(v[8])} {amount(v[9])}')
+    if k == 'treaty_send_money' and len(v) >= 8:
+        return f'{label(k)}：{label(v[0])} / {label(v[2])} / {label(v[4])} / {amount(v[7])}'
+    if k in ('foreign_action_first_state', 'foreign_action_second_state') \
+            and len(v) >= 10:
+        return (f'{label(k)}：{label(v[2])} → {label(v[4])} / '
+                f'{label(v[1])} / {label(v[7])}')
+    if k == 'foreign_action_two_states' and len(v) >= 14:
+        return (f'{label(k)}：{label(v[2])} → {label(v[4])} / '
+                f'{label(v[1])} / {label(v[7])} ↔ {label(v[11])}')
     if k in ('decree_add', 'decree_remove'):
         return f'{label(k)}：{label(v[0])} / {label(v[1])}'
     if k in ('privatize_on', 'privatize_off'):
@@ -125,6 +168,14 @@ def action_text(choice, title=None):
                 candidate = f'{candidate}（{v[1]}）'
             return f'{label(k)}：{label(v[0])} / {candidate}'
         return f'{label(k)}：{label(v[0])}'
+    if k == 'formation_create' and len(v) >= 2:
+        return f'{label(k)}：{label(v[0])} → {label(v[1])}'
+    if k == 'formation_split' and len(v) >= 2:
+        return f'{label(k)}：{v[0]} → {v[1]}%'
+    if k == 'formation_transfer' and len(v) >= 3:
+        return f'{label(k)}：{v[0]} → {v[1]}（{v[2]}%）'
+    if k == 'naval_invasion' and len(v) >= 4:
+        return f'{label(k)}：{v[2]} + {v[3]} → {label(v[1])}（#{v[0]}）'
     if k == 'commander_order' and len(v) >= 2:
         return f'{label(k)}：{label(v[0])} → {label(v[1])}'
     if k == 'formation_station' and len(v) >= 3:

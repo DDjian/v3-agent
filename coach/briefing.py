@@ -55,12 +55,16 @@ _KINDS = {
     "diplomacy": "improve damage rivalry embargo increase_relations damage_relations "
                  "treaty pact alliance bloc power_bloc bankroll expel_diplomats "
                  "treaty_accept treaty_decline treaty_send foreign_action "
-                 "play_start "
+                 "play_start play_start_state play_start_return_state "
+                 "treaty_send_state treaty_send_goods treaty_send_money "
+                 "foreign_action_first_state foreign_action_second_state "
+                 "foreign_action_two_states "
                  "power_bloc_leave power_bloc_kick power_bloc_principle_upgrade "
                  "overlord_action subject_action",
     "military": (
         "promote mobilize demobilize assign front deploy war diplomatic_play "
-        "disband_formation deploy_front deploy_preview deploy_status mob_option "
+        "disband_formation formation_create formation_split formation_transfer "
+        "naval_invasion deploy_front deploy_preview deploy_status mob_option "
         "mob_all demob_all raise_conscripts supply_priority borrow_setting "
         "commander_recruit commander_assign commander_unassign commander_promote "
         "commander_order formation_station strategic_objective "
@@ -74,6 +78,7 @@ _KINDS = {
         "ship_cancel_retrofit fleet_recall fleet_replace_lost "
         "play_support_initiator play_support_target play_declare_neutral "
         "play_yield wargoal_add wargoal_primary war_goal_set war_propose war_white_peace "
+        "wargoal_add_state wargoal_add_goods "
         "war_accept_set war_capitulate"
     ),
     "colonies": (
@@ -107,8 +112,9 @@ _DETAIL = {
                  "reform_context"),
     "research": ("technology", "acquired_technologies", "research_queue"),
     "diplomacy": ("interests", "interest_tiers", "diplomacy", "treaties", "power_bloc", "foreign_controls",
-                  "overlord_actions", "subject_actions"),
-    "military": ("armies", "military", "fronts", "diplomacy", "military_controls"),
+                  "overlord_actions", "subject_actions", "m7_diplomacy"),
+    "military": ("armies", "military", "fronts", "diplomacy", "military_controls",
+                 "operations_controls", "m7_diplomacy"),
     "colonies": ("interests", "colonies", "institutions", "diplomacy", "foreign_controls"),
     "journal": ("journals", "journal_details", "decisions", "decisions_available",
                 "journal_buttons_available"),
@@ -133,6 +139,14 @@ def _pick(source, fields):
 
 def _topic(action):
     kind = action[0].removeprefix("stop_")
+    if kind in (
+            "play_start_state", "play_start_return_state",
+            "treaty_send_state", "treaty_send_goods", "treaty_send_money",
+            "foreign_action_first_state", "foreign_action_second_state",
+            "foreign_action_two_states"):
+        return "diplomacy"
+    if kind in ("wargoal_add_state", "wargoal_add_goods"):
+        return "military"
     if kind == "build":
         return "construction" if action[1] in _CORE_BUILD else "industry"
     if kind == "tariff":

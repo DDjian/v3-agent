@@ -76,21 +76,30 @@ python -B v3.py report ".\runtime\rounds\<回合>" --out ".\runtime\reports\<回
 
 `verified=true` 只表示本次回读确认了对应事实。“命令已点击”“对象已创建”或“存档日期已推进”都不能替代结果核验。
 
+宗主与附属行动须按行动类型、本席和对象重新取 `GetCountryDiplomaticAction`。例如英国免除东印度公司兵役后，双方的 `IsActivePact` 由假变真；换席请求支持政权后，`GetDesc(DiplomaticAction.ExecuteAction)` 显示提议等待回应。后者只证明请求已送出。菜单里的其他行动也可能同时消失，不能据此判定请求获批。
+
+公司菜单分别给出 `slots`（已用、上限、空位）、`available`（当前可成立）和 `established`（已成立，含 `can_disband`）。英国两家公司均持有国家，不能解散。美国解散克兰普造船厂后，已用槽位从 1 降为 0，重扫才出现 7 个可成立选项。成立田纳西农业行会后，槽位回到 1，按公司键重读到新公司。调用标记只证明命令已经发出，这一局没有观察到单独的排队期。
+
+事件用 `ToString_int32(Event.GetState.GetID)` 读取州号。登陆先读 `War.GetInvasions` 主行，再在每支陆军和舰队的上下文下读防御资格，按战争对账。release3 英国包中两件普通事件均读到州号 5，三场战争的登陆数与明细逐项一致（0、1、1）；两类旧报错均无新增。
+
+选州博弈从 `State.GetPotentialDiploPlays` 锁定州和类型。1.15.3 确认窗不提供目标州 ID，普通确认也可能只送出索求。两张带州博弈票显式走 `ToggleForceDiplomaticPlay` 再 `ConfirmAction`，按双方、博弈类型和新增要求中的目标州核对。`CanAddWarGoal` 只决定能否开面板，`AccessShownWarGoalTypes` 决定有无可选类型，选定类型后才能读 `AccessShownWarGoals`。追加目标按前后对象数量做差分，既有同名目标不算新增。选州外交要按双方重读所选州；以领土变化验证交换时，两边都要转到对方名下。
+
+release3 在奥地利对奥斯曼的征服博弈中重读到新主目标多布罗加 17。`m7wt_play` 记录双方、日期、博弈类型、升级值、阶段、是否发起方或目标方、是否能追加。该局开场升级 0，`m7wt_count=7`。转让属国与羞辱分别出现“计数 0 却读到 3/2 行”，此时必须判为读取不全。复读征服草案时游戏异常退出，未下达追加命令。遇到无应答应先确认进程状态，不得重发。
+
+本机 release3fix 尚未上机。读取战争目标时，只有 `HoldsArticle` 且条款要求对应输入才读取州号或商品键，避免为普通征服目标创建空的 `ArticleDraft` 子上下文。新行只保留标识，兼容旧行；缺失或重复的条款、州或商品行不能用于差分。追加面板延后到明细回调后再取总数，读行和执行均校验目标类型。这些调整已离线验证，崩溃原因未定。
+
+带参条约按 `stage` 区分结果：`draft-read` 表示在草案中读到所选参数，`called-unverified` 表示已调用发送但没有独立回执，`proposed` 需要匹配的新增提议，`in_force` 需要匹配的新增有效条约。单看 `GetDraftTreaties` 新增一行不能判定对方已收到或已同意。`quantity_milli` 为千分之一单位，不能与滑条上的整数直接比较。
+
+M7 正式英国包列出 279 个可签约对象，每个对象又要逐条款、逐商品开窗。常规扫描只列对象；在采集进程中设置 `V3_TREATY_TARGETS`（逗号分隔国家代码，`*` 为全部）展开参数。已存在双方草案时跳过。`V3_STATE_ACTIONS=1` 才读取 `Country.GetAllGeneralDiploActions`。每国选州行和跳过行之和必须等于原生列表长度。用 `IsValid(DiplomaticAction.ExecuteAction)` 校验命令，`ExecuteWithConfirmation` 只打开选州窗。各分支独立读取，失败记入 `own.m7_diplomacy.errors`。
+
+原版带参条款先打开 `ToggleArticleTypeInput`，输入完整后才检查 `CanIncludeArticleDraft`。无参条款的 `CanIncludeArticleType=false` 不能判定州或金额不可选。商品要先 `SetGood` 再核数量范围；滑条和文本框回调读取控件自身的值。脚本用 `SetQuantity` 输入可编辑数量。`AddArticleDraft` 后从已选列表的 `ArticleDraft` 重新核对条款、双方、州或商品及实际数量，匹配才执行 `SendProposal`。发出后按提议或生效条约内的 `Article` 校验，已有同名提议不计入增量。
+
+采集时，事件队列、确认窗和监视器统一按十进制州 ID 匹配，无州为 `-`。登陆明细由 `War.GetInvasions` 读取。`can_defend_army`、`can_defend_fleet` 各表示本席至少一支相应编制可防御该次登陆。核对 `own.military_controls.wars[].invasions` 与 `own.military_controls.invasions` 时按战争分别计数，防止缺行被当作没有登陆。
+
 <a id="controls-registry"></a>
 ## `controls` 插件注册契约
 
-扩展操作统一进入 [`bridge/controls.py`](../bridge/controls.py) 的注册器。注册器当前按固定顺序发现四组模块：
-
-```python
-GROUPS = ("domestic", "military", "foreign", "civic")
-```
-
-对应文件必须命名为 `<group>_controls.py`，即：
-
-- `bridge/domestic_controls.py`
-- `bridge/military_controls.py`
-- `bridge/foreign_controls.py`
-- `bridge/civic_controls.py`
+扩展操作统一进入 [`bridge/controls.py`](../bridge/controls.py) 的注册器。注册器按 `GROUPS` 顺序加载 15 个 `<group>_controls.py` 模块。`operations` 处理编制和登陆，`military` 保留舰队任务海区，`m7_diplomacy` 处理带参数的外交操作。
 
 注册器在导入时检查模块是否存在。未写的模块会被跳过，已存在模块的导入错误不会被吞掉；因此新组应先在自己的模块里通过测试，再让 `GROUPS` 发现它。
 
@@ -117,7 +126,7 @@ def group(action) -> Hashable | None: ...
 - 一个 `kind` 只归属一个模块，避免“扫描由 A 给出、执行被 B 抢先处理”；
 - 新增 `kind` 时同步补充 `coach/cabinet.py` 的字段映射、显示文案与测试，才能让 `Cabinet.find()`、`explain()` 和中文检索同样可用。
 
-当前 116 个插件类型分布为：domestic 20、military 42、foreign 14、civic 11、m4 14、war 5、diplomacy 4、command 1、formation 1、objective 1、play 1、screen 1、wargoal 1。
+当前 130 个插件类型分布为：domestic 20、military 42、operations 4、m7_diplomacy 10、foreign 14、civic 11、m4 14、war 5、diplomacy 4、command 1、formation 1、objective 1、play 1、screen 1、wargoal 1。
 
 ### `scan(bridge, turn, seat)`
 
@@ -259,19 +268,13 @@ def group(action):
 [官方日志 #191](https://store.steampowered.com/news/app/529340/view/703281660030877912)说明分批海运抵达后会重组，取消时留下的部队返回总部。[1.15 正式版 #196](https://store.steampowered.com/news/app/529340/view/680766201707627231)还修正了运输中断与舰队改令。战报应对照出发前、抵达重组后或取消回营后的编制、兵力、驻地与舰队去向。单次登舰或一批抵达不能代表全军到位。
 
 <a id="sea-province"></a>
-### 首次派舰的当前卡点
+### 指定海区、编制和登陆的回读
 
-**静态地图能定位海区。** `map_data/state_regions/99_seas.txt` 中 106 个海区各有唯一省份，北海和英吉利海峡分别是 `3027 → x14FAFA`、`3028 → x15C8C8`（115–126 行）。`gui/sea_region_panel.gui:18` 能读当前面板的 `AccessProvince`，实际命令要的是 `Province` 对象。`OpenSeaRegionPanel` 本身已需省份，`GetNavalMissionSeaRegions` 返回海区，`SeaNodeMarker.SelectInteractionClick` 依赖已激活的交互，三者都不能按任意海区直接取省份。
+**已有舰队任务。** 对还有海区余量的任务，选中并勾选同一舰队，在 `map_markers.gui` 的 `sea_node_movement_marker` 内检查 `SeaNodeMovementMarker.GetSeaNode.WouldAddSeaRegionToSelectedFleetMissions`。扫描只给可新增且名称唯一的海区出票；收到整数票后才调用 `OnSelectedFleetsRightClick(PdxGuiWidget.AccessSelf)`。这条路径不要求开启旧版地图编辑态。英国 163 号舰队的“袭击补给线”任务未变，`GetNavalMissionSeaRegions` 从空变为仅含英吉利海峡（节点 `x15C8C8`）。只看海区数无法排除选错地区。
 
-`navigation --fleet ID --sea STATE_KEY` 在运行时能取到 `SeaNodeMarker.GetProvince` 时，对照只勾选、只选中、两者兼有时的任务候选；取不到就报告 `gap`。`naval_mission_area` 已接入当期菜单与执行器，但当前实机仍卡在激活海区交互、取得 `Province` 并选中目标海区；任务海区数仍为 0，未证实永久不可行。
+**新建、拆分和移交。** `PanelMilitary.OnClickRecruitArmyFormation` 和 `OnClickRecruitFleetFormation` 只打开地图交互，还需选择合法总部并调用 `MapListOption.OnClick`。普鲁士在东欧新建的陆军和舰队起初都为空。移交则在 `TransferFormationPopup` 中核对左右编制，暂存并执行 `Confirm`。右侧为空时拆出新编制，有目标时移交给现有编制。按 ID 比较两端兵力与总数，避免把列表重排、空壳或暂存当成移交完成。原版按单位类型分配，50% 档不一定恰好移走半数。
 
-- **先用已有对象。** 本方舰队 `GetCurrentSeaNode/GetTargetSeaNode`、已参战的 `War.GetInvasions → Invasion.GetSeaNode`、`NavalBattle.GetProvince` 和 `Market.GetStraits → Strait.GetFirstSeaNode/GetSecondSeaNode` 可提供局部省份。分别核 `Province.GetStateRegion.GetID`、`GetID` 和 `GetIndex`，三者不能互换。
-- **缺少现成对象时，先研究不写存档的路径。** 仿照 [actions.py](../bridge/actions.py) 的 `GetStateRegion`，按 `STATE_NORTH_SEA` 或 `STATE_ENGLISH_CHANNEL` 查 `IsValid/GetID`。若标记尚未出现，可尝试用 `StateRegion.PanCamera` 移动视角，再到 `gui/map_markers.gui:3–13,273–295` 的 `SeaNodeMarker/SeaNodeMovementMarker` 上下文读省份，核所属海区。按键取海区、移镜后生成目标标记这两步都未证实。
-- **脚本变量只作备选。** `event_targets.log:797–801` 能按十六进制键取省份。原版 `gui/journal_entry_widgets/tsarpoints_widgets.gui:140–146,309` 与 `common/scripted_effects/00_sgui_effects.txt:110–122` 有把人物作用域存入国家变量再取回的例子。可类推用临时变量传省份，再用 `GetPlayer.MakeScope.Var(…).GetProvince` 取回。此法**会写游戏状态**，没有海区样例。若获专项授权，仅对照两个已知海区，移除本次变量并核空，不创建任务。`TopScope.sProvince` 只取已命名的作用域。
-
-**选中与勾选也要分辨。** 原版 `gui/military_panel_formations.gui:102–103` 用 `ToggleChecked/IsChecked`，`gui/outliner_pinnable_types.gui:795–806` 用 `Select/IsSelected`。`gui/right_click_menu.gui:2616–2618,2688–2690` 单舰操作先 `Check`，海区菜单却按已选舰队列任务。应分别对照只勾选、只选中和两者同舰时的全部成员、`GetNumSelectedFormations/GetNumSelectedFleets`、`GetSelectedFormation.GetIDString` 与同一省份的任务候选。`GetSelectedFormationsList` 只返回文字。另查 `HasSelectionEditNavalMissionInteraction`，排除其他交互。
-
-[官方 1.15.2 热修](https://store.steampowered.com/news/app/529340/view/680767470935474875)明确支持多选，已有任务可增减海区，移除末区会取消任务，无任务则选新任务。桥接仍需证明选舰集合及传给 `Province.OnSelectedFleetsRightClick` 的控件正确。工坊已有的 `CreateNavalMissionWithPreviousArea` 样例只适用于沿用旧区。
+**海军登陆。** 按目标州打开 `ShowInvasionPlannerPopup`，在规划器中依次选择可用舰队和陆军，复核已选成员后提交 `StartInvasion`。从 `War.GetInvasions` 找出新增对象，核对 `GetTargetState`、`GetInvadingArmies` 和 `GetInvadingFleets`。澳门实测新增对象含陆军 150 与舰队 161，剩余准备 14 天、登陆进度为零；只能确认进入筹备。
 
 <a id="travel-alerts"></a>
 ### 战时怎样发现旧令落空

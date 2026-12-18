@@ -18,7 +18,9 @@ WIDGET = 'gui/astra.gui'
 CORE_PANELS = ('eventwindow.gui', 'politics_panel_reform_government.gui')
 PANELS = (*CORE_PANELS, 'map_list_panel.gui', 'map_markers.gui', 'transport_planner.gui',
           'popups.gui', 'treaty_draft_panel.gui', 'companies_panel.gui', 'add_wargoal_panel.gui',
-          'ingame_hud.gui', 'notifications.gui')
+          'ingame_hud.gui', 'notifications.gui', 'diplomatic_overview.gui',
+          'right_click_menu.gui', 'topfrontend.gui', 'panel_military.gui',
+          'transfer_formation.gui', 'invasion_planner.gui')
 
 def atom(s):
     """Literal values in GUI code: guard against script injection without dropping valid localized names."""

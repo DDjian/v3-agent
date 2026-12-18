@@ -37,11 +37,42 @@ class FakeBridge:
         return self.respond(body, len(self.calls), kwargs)
 
 
-def action_row(prefix, active="0"):
+def action_row(prefix, *, active="0", approval="0",
+               action_type="grant_autonomy",
+               first_id="10", first="GBR",
+               other_id="20", other="GBR_SUB",
+               title="Grant Autonomy"):
     return "|".join([
-        prefix, "grant_autonomy", "10", "GBR", "20", "GBR_SUB",
-        active + "00", "Grant Autonomy",
+        prefix, action_type, first_id, first, other_id, other,
+        active + "10" + approval, title,
     ])
+
+
+def probe_row(*, active="0", valid="0", approval="1", reason="",
+              action_type="grant_autonomy",
+              first_id="10", first="GBR",
+              second_id="20", second="GBR_SUB"):
+    return "|".join([
+        "dc_dependency_probe", action_type, first_id, first,
+        second_id, second, valid + active + approval, reason,
+    ])
+
+
+def dependency_bridge(kind, before_rows, before_probe, after_rows, after_probe,
+                      executed=None):
+    phase = [False]
+
+    def respond(body, _number, _kwargs):
+        if "dc_dependency_done" in body:
+            if executed is not None:
+                executed.append(body)
+            phase[0] = True
+            return ["dc_dependency_done|" + kind]
+        if "GetCountryDiplomaticAction" in body:
+            return [after_probe if phase[0] else before_probe]
+        return list(after_rows if phase[0] else before_rows)
+
+    return FakeBridge(respond)
 
 
 class DiplomacyContract(unittest.TestCase):
@@ -131,10 +162,16 @@ class DiplomacyContract(unittest.TestCase):
 
     def test_dependency_scan_and_stale_guard(self):
         self.assertEqual(diplomacy._dependency_fields().count("'|'"), 6)
+        parsed = diplomacy._dependency_rows(
+            [action_row("dc_overlord_action", approval="1")],
+            "dc_overlord_action",
+        )
+        self.assertTrue(parsed[0]["approval"])
+
         def respond(body, _number, _kwargs):
             if ("dc_overlord_action" in body
                     and "dc_dependency_done" not in body):
-                return [action_row("dc_overlord_action")]
+                return [action_row("dc_overlord_action", approval="1")]
             return []
 
         bridge = FakeBridge(respond)
@@ -151,26 +188,119 @@ class DiplomacyContract(unittest.TestCase):
         self.assertFalse(stale["called"])
         self.assertEqual(stale["detail"], "dependency action unavailable")
 
-    def test_dependency_action_uses_retail_execute_with_confirmation(self):
-        rows = [action_row("dc_overlord_action", "0")]
-
-        def respond(body, number, _kwargs):
-            if "dc_dependency_done" in body:
-                rows[0] = action_row("dc_overlord_action", "1")
-                return ["dc_dependency_done|overlord_action"]
-            return list(rows)
-
-        bridge = FakeBridge(respond)
+    def test_dependency_action_executes_and_verifies_exact_pact_change(self):
+        executed = []
+        bridge = dependency_bridge(
+            "overlord_action",
+            [action_row("dc_overlord_action")],
+            probe_row(active="0", valid="1", approval="0"),
+            [],
+            probe_row(active="1", valid="0", approval="0"),
+            executed,
+        )
         result = diplomacy.execute(
             bridge, "GBR", "1836.6.2",
             Action("overlord_action",
                    ("grant_autonomy", "GBR_SUB", 20, "Grant Autonomy")))
         self.assertTrue(result["called"])
         self.assertTrue(result["verified"])
-        executed = [body for body, _guard, _kwargs in bridge.calls
-                    if "dc_dependency_done" in body]
+        self.assertTrue(result["dispatched"])
+        self.assertFalse(result["approval_pending"])
         self.assertEqual(len(executed), 1)
-        self.assertIn("DiplomaticAction.ExecuteWithConfirmation", executed[0])
+        self.assertIn("Execute(DiplomaticAction.ExecuteAction)", executed[0])
+        self.assertNotIn("ExecuteWithConfirmation", executed[0])
+        self.assertIn("DiplomaticAction.GetFirstCountry.GetIDString", executed[0])
+        self.assertIn("DiplomaticAction.GetSecondCountry.GetTagName", executed[0])
+        probes = [body for body, _guard, _kwargs in bridge.calls
+                  if "GetCountryDiplomaticAction" in body]
+        self.assertEqual(len(probes), 2)
+        self.assertIn("GetCountryDiplomaticAction('grant_autonomy',GetPlayer.Self,Country.Self)",
+                      probes[0])
+
+    def test_dependency_menu_disappearance_and_approval_alone_are_not_success(self):
+        for after_reason in ("", "无法执行此行动"):
+            with self.subTest(after_reason=after_reason):
+                bridge = dependency_bridge(
+                    "overlord_action",
+                    [action_row("dc_overlord_action", approval="1")],
+                    probe_row(active="0", valid="1", approval="1"),
+                    [],
+                    probe_row(active="0", valid="0", approval="1",
+                              reason=after_reason),
+                )
+                result = diplomacy.execute(
+                    bridge, "GBR", "1836.6.2",
+                    Action("overlord_action",
+                           ("grant_autonomy", "GBR_SUB", 20, "Grant Autonomy")))
+                self.assertTrue(result["called"])
+                self.assertFalse(result["verified"])
+                self.assertFalse(result["dispatched"])
+                self.assertFalse(result["approval_pending"])
+
+    def test_dependency_wrong_object_readback_is_not_verified(self):
+        wrong_rows = [
+            {"action_type": "other_action"},
+            {"first_id": "11"},
+            {"first": "FRA"},
+            {"second_id": "21"},
+            {"second": "OTHER"},
+        ]
+        for wrong in wrong_rows:
+            with self.subTest(wrong=wrong):
+                bridge = dependency_bridge(
+                    "overlord_action",
+                    [action_row("dc_overlord_action")],
+                    probe_row(active="0", valid="1", approval="0"),
+                    [],
+                    probe_row(active="1", valid="0", approval="0", **wrong),
+                )
+                result = diplomacy.execute(
+                    bridge, "GBR", "1836.6.2",
+                    Action("overlord_action",
+                           ("grant_autonomy", "GBR_SUB", 20, "Grant Autonomy")))
+                self.assertTrue(result["called"])
+                self.assertFalse(result["verified"])
+                self.assertFalse(result["dispatched"])
+                self.assertFalse(result["approval_pending"])
+
+    def test_subject_waiting_response_reason_is_pending(self):
+        bridge = dependency_bridge(
+            "subject_action",
+            [action_row(
+                "dc_subject_action", approval="1",
+                action_type="da_request_support_regime",
+                first_id="219", first="BIC", other_id="1", other="GBR",
+                title="请求支持政权",
+            )],
+            probe_row(
+                active="0", valid="1", approval="1",
+                action_type="da_request_support_regime",
+                first_id="219", first="BIC", second_id="1", second="GBR",
+            ),
+            [],
+            probe_row(
+                active="0", valid="0", approval="1",
+                reason="\x16red_cross!我们的提议正等待回应",
+                action_type="da_request_support_regime",
+                first_id="219", first="BIC", second_id="1", second="GBR",
+            ),
+        )
+        result = diplomacy.execute(
+            bridge, "BIC", "1839.1.1",
+            Action("subject_action",
+                   ("da_request_support_regime", "GBR", 1, "请求支持政权")))
+        self.assertTrue(result["called"])
+        self.assertIsNone(result["verified"])
+        self.assertTrue(result["dispatched"])
+        self.assertTrue(result["approval_pending"])
+        probes = [body for body, _guard, _kwargs in bridge.calls
+                  if "GetCountryDiplomaticAction" in body]
+        self.assertTrue(probes)
+        self.assertTrue(all("AccessPlayer.AccessOverlord" in body for body in probes))
+        self.assertIn(
+            "GetCountryDiplomaticAction('da_request_support_regime',GetPlayer.Self,Country.Self)",
+            probes[0],
+        )
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import unittest
+import re
 from unittest.mock import patch
 
 from bridge import military_controls as mc
@@ -94,6 +95,182 @@ def edit(rows, prefix, new):
     return [new if r.startswith(prefix) else r for r in rows]
 
 
+def fleet_mission_row(ident, name, *, selected=False, checked=False,
+                      mission='拦截', regions=(), ships=5):
+    return 'mi_nar_fleet|' + '|'.join([
+        ident, name, '0', '1',
+        '1' if selected else '0',
+        '1' if checked else '0',
+        '1',
+        mission,
+        str(len(regions)),
+        str(ships),
+    ])
+
+
+def fleet_mission_snapshot(*, target_regions=(), target_checked=False,
+                           target_selected=True, other_regions=('北海',),
+                           other_checked=False, other_mission='拦截',
+                           target_ships=5):
+    rows = [
+        fleet_mission_row('160', '第1舰队', selected=target_selected,
+                          checked=target_checked, mission='拦截',
+                          regions=target_regions, ships=target_ships),
+        fleet_mission_row('161', '第2舰队', selected=False,
+                          checked=other_checked, mission=other_mission,
+                          regions=other_regions, ships=4),
+    ]
+    for region in other_regions:
+        rows.append('mi_nar_region|161|' + region)
+    for region in target_regions:
+        rows.append('mi_nar_region|160|' + region)
+    return rows
+
+
+class MarkerBridge:
+    """Dispatch new sea-region UI batches by their marker names."""
+
+    def __init__(self, snapshots, *, selection=None, observations=None, actions=None):
+        self.snapshots = list(snapshots)
+        self.selection = (['m6_read|fleet|160|0|1'] if selection is None else selection)
+        self.observations = (
+            ['mi_nar_obs|英吉利海峡|xNODE|1|0|0|0|1|0|0']
+            if observations is None else observations
+        )
+        self.actions = (
+            ['mi_nar_act|英吉利海峡|xNODE|1|1|'
+             'OnSelectedFleetsRightClick(PdxGuiWidget.AccessSelf)']
+            if actions is None else actions
+        )
+        self.calls = []
+
+    def run(self, body, *, report=True, panels=None, **kwargs):
+        script = body + '\n' + '\n'.join((panels or {}).values())
+        self.calls.append(script)
+        if not report:
+            return []
+        if 'm6_read|' in script:
+            return list(self.selection)
+        if 'mi_nar_obs|' in script:
+            return list(self.observations)
+        if 'mi_nar_act|' in script:
+            return list(self.actions)
+        if 'mi_nar_fleet|' in script:
+            if not self.snapshots:
+                raise AssertionError('unexpected fleet mission read')
+            return self.snapshots.pop(0)
+        raise AssertionError('unexpected read: ' + script[:120])
+
+    @property
+    def code(self):
+        return '\n'.join(self.calls)
+
+
+def naval_scan_overview(*fleets):
+    rows = ['mso_head|GBR|6月 1, 1836|3|1|30|50|1|500|1|1']
+    for fleet in fleets:
+        mission = fleet.get('mission')
+        regions = fleet.get('regions', ())
+        if mission:
+            flags = bits(1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1)
+            rows.append(
+                'mso_f|' + '|'.join([
+                    fleet['id'], fleet.get('name', '舰队'), flags, mission,
+                    str(len(regions)), str(fleet['capacity']), '-', '5', '0', '1',
+                ])
+            )
+        else:
+            flags = bits(0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1)
+            rows.append(
+                'mso_f|' + '|'.join([
+                    fleet['id'], fleet.get('name', '舰队'), flags, '-', '-', '-',
+                    '-', '5', '0', '1',
+                ])
+            )
+        rows.extend('mso_fr|' + fleet['id'] + '|' + region for region in regions)
+    return rows
+
+
+class NavalScanBridge:
+    """Stateful scan bridge that models temporary fleet selection and checkbox changes."""
+
+    def __init__(self, overview, fleets, observations):
+        self.overview = list(overview)
+        self.fleets = [dict(fleet, regions=list(fleet.get('regions', ()))) for fleet in fleets]
+        self.observations = observations
+        self.selected = {fleet['id'] for fleet in fleets if fleet.get('selected')}
+        self.checked = {fleet['id'] for fleet in fleets if fleet.get('checked')}
+        self.calls = []
+        self.picked = []
+        self.panel_count = 0
+
+    def _fleet_rows(self):
+        rows = []
+        for fleet in self.fleets:
+            ident = fleet['id']
+            mission = fleet.get('mission')
+            rows.append('mi_nar_fleet|' + '|'.join([
+                ident, fleet.get('name', '舰队'), '0', '1',
+                '1' if ident in self.selected else '0',
+                '1' if ident in self.checked else '0',
+                '1' if mission else '0',
+                mission or '-',
+                str(len(fleet['regions'])) if mission else '-',
+                '5',
+            ]))
+            rows.extend('mi_nar_region|' + ident + '|' + region for region in fleet['regions'])
+        return rows
+
+    def _mutate(self, script):
+        ids = re.findall(r"EqualTo_string\(MilitaryFormation\.GetIDString,'([^']+)'\)", script)
+        if 'mi_nar_check' in script:
+            self.checked.update(ids)
+        elif 'mi_nar_uncheck_' in script:
+            self.checked.difference_update(ids)
+        elif 'mi_nar_deselect' in script:
+            self.selected.difference_update(ids)
+
+    def run(self, body, *, report=True, panels=None, **kwargs):
+        script = body + '\n' + '\n'.join((panels or {}).values())
+        self.calls.append(script)
+        if 'm6_pick' in script:
+            picked = re.findall(r"EqualTo_string\(MilitaryFormation\.GetIDString,'([^']+)'\)", body)
+            self.picked.extend(picked)
+            self.selected.update(picked)
+        if not report:
+            self._mutate(script)
+            return []
+        if 'mso_head' in body:
+            return list(self.overview)
+        if 'm6_read|' in body:
+            return [
+                'm6_read|fleet|' + ident + '|0|1' for ident in sorted(self.selected)
+            ]
+        if 'mi_nar_obs|' in script:
+            self.panel_count += 1
+            self.assert_single_checked()
+            ident = next(iter(self.selected))
+            rows = (
+                self.observations.get(ident, [])
+                if isinstance(self.observations, dict) else self.observations
+            )
+            return list(rows)
+        if 'mi_nar_fleet|' in body:
+            return self._fleet_rows()
+        raise AssertionError('unexpected read: ' + body[:120])
+
+    def assert_single_checked(self):
+        if len(self.selected) != 1 or self.checked != self.selected:
+            raise AssertionError(
+                'marker scan was not isolated: selected=%r checked=%r'
+                % (sorted(self.selected), sorted(self.checked))
+            )
+
+    @property
+    def code(self):
+        return '\n'.join(self.calls)
+
+
 class ScanTest(unittest.TestCase):
     def setUp(self):
         self.seat = Seat('GBR', '1836.6.1', {}, [])
@@ -118,6 +295,9 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(st['armies'][0]['id'], '149')
         self.assertEqual(st['deploy']['fronts'][0]['id'], '6')
         kinds = {a.kind for a in self.seat.choices}
+        # The sample reports zero regions but enumerates the English Channel.
+        self.assertNotIn('naval_mission_area', kinds)
+        self.assertNotIn('mi_nar_fleet|', b.code)
         for expected in ('game_speed', 'mob_all', 'demob_all', 'raise_conscripts',
                          'supply_priority', 'mob_option', 'borrow_setting',
                          'unit_type_default', 'unit_type_upgrade', 'unit_type_disband',
@@ -166,23 +346,407 @@ class ScanTest(unittest.TestCase):
         self.assertIn('ToString_int32(ShipConstruction.GetIndex)', b.calls[0])
         self.assertIn('ToString_int32(ShipConstruction.GetPlaceInQueue)', b.calls[0])
 
+    def test_scan_emits_unique_addable_naval_areas_and_cleans_up(self):
+        fleets = [
+            {'id': '160', 'mission': '拦截', 'regions': ['北海'], 'capacity': 2},
+            {'id': '161', 'mission': '封锁', 'regions': [], 'capacity': 3},
+            {'id': '162', 'mission': None, 'regions': [], 'capacity': 2},
+            {'id': '163', 'mission': '拦截', 'regions': ['地中海'], 'capacity': 1},
+        ]
+        observations = {
+            '160': [
+                'mi_nar_obs|英吉利海峡|xA|1|0|0|0|1|0|0',
+                'mi_nar_obs|波罗的海|xB|1|0|0|0|1|0|0',
+                'mi_nar_obs|红海|xC|1|0|0|0|1|0|0',
+                'mi_nar_obs|北海|xExisting|1|0|0|0|1|0|0',
+                'mi_nar_obs|地中海|xNo|0|0|0|0|1|0|0',
+            ],
+            '161': ['mi_nar_obs|波斯湾|xD|1|0|0|0|1|0|0'],
+        }
+        b = NavalScanBridge(naval_scan_overview(*fleets), fleets, observations)
+        with patch.object(mc, 'Deployment', FakeDeploy), \
+                patch.object(mc, '_patched_panel',
+                             side_effect=lambda name, anchor, body: body):
+            mc.scan(b, Turn(), self.seat)
+
+        areas = {(a.args[0], a.args[1])
+                 for a in self.seat.choices if a.kind == 'naval_mission_area'}
+        self.assertEqual(areas, {
+            ('160', '英吉利海峡'), ('160', '波罗的海'), ('160', '红海'),
+            ('161', '波斯湾'),
+        })
+        self.assertEqual(b.picked, ['160', '161'])
+        self.assertEqual(b.panel_count, 2)
+        self.assertEqual(b.selected, set())
+        self.assertEqual(b.checked, set())
+        self.assertIn('MilitaryFormation.Deselect', b.code)
+        self.assertIn('mi_nar_uncheck_', b.code)
+        self.assertNotIn('OnSelectedFleetsRightClick', b.code)
+        self.assertNotIn('mi_nar_act|', b.code)
+        self.assertIn('game_speed', {a.kind for a in self.seat.choices})
+
+    def test_scan_skips_duplicate_marker_names(self):
+        fleets = [{'id': '160', 'mission': '拦截', 'regions': [], 'capacity': 2}]
+        observations = [
+            'mi_nar_obs|英吉利海峡|x1|1|0|0|0|1|0|0',
+            'mi_nar_obs|英吉利海峡|x2|1|0|0|0|1|0|0',
+            'mi_nar_obs|爱尔兰海|x3|1|0|0|0|1|0|0',
+            'mi_nar_obs|爱尔兰海|x4|0|0|0|0|1|0|0',
+            'mi_nar_obs|波罗的海|x5|1|0|0|0|1|0|0',
+        ]
+        b = NavalScanBridge(naval_scan_overview(*fleets), fleets, observations)
+        with patch.object(mc, 'Deployment', FakeDeploy), \
+                patch.object(mc, '_patched_panel',
+                             side_effect=lambda name, anchor, body: body):
+            mc.scan(b, Turn(), self.seat)
+
+        areas = {(a.args[0], a.args[1])
+                 for a in self.seat.choices if a.kind == 'naval_mission_area'}
+        self.assertEqual(areas, {('160', '波罗的海')})
+        self.assertEqual(b.selected, set())
+        self.assertEqual(b.checked, set())
+        self.assertNotIn('OnSelectedFleetsRightClick', b.code)
+
+    def test_scan_preserves_other_checked_fleet_and_skips_ineligible_fleets(self):
+        fleets = [
+            {'id': '160', 'mission': '拦截', 'regions': [], 'capacity': 2},
+            {'id': '161', 'mission': None, 'regions': [], 'capacity': 2, 'checked': True},
+            {'id': '163', 'mission': '拦截', 'regions': ['地中海'], 'capacity': 1},
+        ]
+        b = NavalScanBridge(
+            naval_scan_overview(*fleets), fleets,
+            ['mi_nar_obs|英吉利海峡|x1|1|0|0|0|1|0|0'],
+        )
+        with patch.object(mc, 'Deployment', FakeDeploy), \
+                patch.object(mc, '_patched_panel',
+                             side_effect=lambda name, anchor, body: body):
+            mc.scan(b, Turn(), self.seat)
+
+        self.assertEqual(
+            {a.args for a in self.seat.choices if a.kind == 'naval_mission_area'}, set())
+        self.assertEqual(b.picked, [])
+        self.assertEqual(b.panel_count, 0)
+        self.assertEqual(b.checked, {'161'})
+        self.assertEqual(b.selected, set())
+        self.assertNotIn('ToggleChecked', b.code)
+        self.assertNotIn('MilitaryFormation.Deselect', b.code)
+        self.assertIn('game_speed', {a.kind for a in self.seat.choices})
+
+    def test_scan_preserves_user_check_and_cleans_added_selection(self):
+        fleets = [
+            {'id': '160', 'mission': '拦截', 'regions': [], 'capacity': 2, 'checked': True},
+            {'id': '161', 'mission': '封锁', 'regions': [], 'capacity': 2},
+        ]
+        observations = {'160': ['mi_nar_obs|英吉利海峡|xA|1|0|0|0|1|0|0']}
+        b = NavalScanBridge(naval_scan_overview(*fleets), fleets, observations)
+        with patch.object(mc, 'Deployment', FakeDeploy), \
+                patch.object(mc, '_patched_panel',
+                             side_effect=lambda name, anchor, body: body):
+            mc.scan(b, Turn(), self.seat)
+
+        areas = {(a.args[0], a.args[1])
+                 for a in self.seat.choices if a.kind == 'naval_mission_area'}
+        self.assertEqual(areas, {('160', '英吉利海峡')})
+        self.assertEqual(b.checked, {'160'})
+        self.assertEqual(b.selected, set())
+        self.assertNotIn('mi_nar_uncheck_', b.code)
+        self.assertIn('MilitaryFormation.Deselect', b.code)
+        self.assertNotIn('OnSelectedFleetsRightClick', b.code)
+
+    def test_scan_skips_multi_fleet_selection(self):
+        fleets = [
+            {'id': '160', 'mission': '拦截', 'regions': [], 'capacity': 2, 'selected': True},
+            {'id': '161', 'mission': '封锁', 'regions': [], 'capacity': 2, 'selected': True},
+        ]
+        observations = [
+            'mi_nar_obs|英吉利海峡|xA|1|0|0|0|1|0|0',
+        ]
+        b = NavalScanBridge(naval_scan_overview(*fleets), fleets, observations)
+        with patch.object(mc, 'Deployment', FakeDeploy), \
+                patch.object(mc, '_patched_panel',
+                             side_effect=lambda name, anchor, body: body):
+            mc.scan(b, Turn(), self.seat)
+
+        self.assertEqual(
+            {a.args for a in self.seat.choices if a.kind == 'naval_mission_area'}, set())
+        self.assertEqual(b.panel_count, 0)
+        self.assertEqual(b.selected, {'160', '161'})
+        self.assertEqual(b.checked, set())
+        self.assertNotIn('MilitaryFormation.Deselect', b.code)
+
+    def test_scan_no_candidates_or_marker_failure_keeps_other_scan_choices(self):
+        fleets = [{'id': '160', 'mission': '拦截', 'regions': [], 'capacity': 2}]
+        no_add = NavalScanBridge(
+            naval_scan_overview(*fleets), fleets,
+            ['mi_nar_obs|英吉利海峡|xA|0|0|0|0|1|0|0'],
+        )
+        with patch.object(mc, 'Deployment', FakeDeploy), \
+                patch.object(mc, '_patched_panel',
+                             side_effect=lambda name, anchor, body: body):
+            mc.scan(no_add, Turn(), self.seat)
+        self.assertNotIn('naval_mission_area', {a.kind for a in self.seat.choices})
+        self.assertIn('game_speed', {a.kind for a in self.seat.choices})
+        self.assertEqual(no_add.selected, set())
+        self.assertEqual(no_add.checked, set())
+        self.assertNotIn('naval_area_error', self.seat.status['military_controls'])
+
+        self.seat = Seat('GBR', '1836.6.1', {}, [])
+        failed = NavalScanBridge(naval_scan_overview(*fleets), fleets, [])
+        with patch.object(mc, 'Deployment', FakeDeploy), \
+                patch.object(mc, '_patched_panel', side_effect=RuntimeError('panel missing')):
+            mc.scan(failed, Turn(), self.seat)
+        self.assertNotIn('naval_mission_area', {a.kind for a in self.seat.choices})
+        self.assertIn('game_speed', {a.kind for a in self.seat.choices})
+        self.assertEqual(failed.selected, set())
+        self.assertEqual(failed.checked, set())
+        self.assertEqual(self.seat.status['military_controls']['naval_area_error'], 'panel missing')
+
 
 class ExecuteTest(unittest.TestCase):
-    def test_naval_mission_area_uses_formatted_scan_and_verifies_region_growth(self):
-        before = sample_rows()
-        after = edit(before, 'mso_f|160|', 'mso_f|160|第1舰队|' +
-                     bits(1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1) +
-                     '|拦截|1|2|3|5|0|1')
-        b = Bridge(before, ['mi_nar_probe|1|1'], ['mi_nar_scan|1|1'],
-                   ['mi_nar_apply|1'], after)
+    def test_naval_mission_area_uses_live_marker_and_exact_region_add(self):
+        b = MarkerBridge([
+            fleet_mission_snapshot(target_selected=False),
+            fleet_mission_snapshot(target_selected=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True,
+                                   target_regions=('英吉利海峡',)),
+            fleet_mission_snapshot(target_selected=True, target_checked=True,
+                                   target_regions=('英吉利海峡',)),
+        ])
         with patch.object(mc, '_patched_panel',
-                          side_effect=lambda name, anchor, body: body):
-            out = mc.execute(b, 'GBR', '1836.6.1',
-                             Action('naval_mission_area', ('160', '英吉利海峡')))
+                          side_effect=lambda name, anchor, body: anchor + '\n' + body), \
+                patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                b, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
         self.assertTrue(out['called'])
         self.assertTrue(out['verified'])
-        self.assertEqual(out['before'], {'num_sea_regions': 0})
-        self.assertEqual(out['after'], {'num_sea_regions': 1})
+        self.assertTrue(out['added'])
+        self.assertFalse(out['already_present'])
+        self.assertEqual(out['added_regions'], ['英吉利海峡'])
+        self.assertEqual(out['removed_regions'], [])
+        self.assertEqual(out['before']['regions'], [])
+        self.assertEqual(out['after']['regions'], ['英吉利海峡'])
+        self.assertEqual(out['checked_at_call'], ['160'])
+        self.assertIn('name = "sea_node_movement_marker"', b.code)
+        self.assertIn('WouldAddSeaRegionToSelectedFleetMissions', b.code)
+        self.assertIn(
+            'SeaNodeMovementMarker.GetSeaNode.OnSelectedFleetsRightClick('
+            'PdxGuiWidget.AccessSelf)', b.code)
+        self.assertNotIn('OnEditMissionSeaRegionsClicked', b.code)
+        self.assertIn('mi_nar_uncheck_0', b.code)
+
+    def test_naval_mission_area_existing_region_is_not_reported_as_added(self):
+        b = MarkerBridge([
+            fleet_mission_snapshot(target_selected=False,
+                                   target_regions=('英吉利海峡',)),
+        ])
+        with patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                b, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertFalse(out['called'])
+        self.assertTrue(out['verified'])
+        self.assertFalse(out['added'])
+        self.assertTrue(out['already_present'])
+        self.assertNotIn('m6_read|', b.code)
+        self.assertNotIn('ToggleChecked', b.code)
+        self.assertNotIn('OnSelectedFleetsRightClick', b.code)
+
+    def test_naval_mission_area_rejects_foreign_checked_fleet_before_ui(self):
+        b = MarkerBridge([
+            fleet_mission_snapshot(target_selected=False, other_checked=True),
+        ])
+        with patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                b, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertFalse(out['called'])
+        self.assertFalse(out['verified'])
+        self.assertFalse(out['added'])
+        self.assertIn('another fleet is checked', out['detail'])
+        self.assertNotIn('m6_read|', b.code)
+        self.assertNotIn('ToggleChecked', b.code)
+
+    def test_naval_mission_area_rejects_multi_fleet_selection(self):
+        b = MarkerBridge(
+            [fleet_mission_snapshot(target_selected=False)],
+            selection=['m6_read|fleet|160|0|1', 'm6_read|fleet|161|0|1'],
+        )
+        with patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                b, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertFalse(out['called'])
+        self.assertFalse(out['verified'])
+        self.assertIn('not the unique requested fleet', out['detail'])
+        self.assertNotIn('OnSelectedFleetsRightClick', b.code)
+
+    def test_naval_mission_area_rejects_wrong_fleet_and_other_fleet_change(self):
+        wrong = MarkerBridge(
+            [fleet_mission_snapshot(target_selected=False)],
+            selection=['m6_read|fleet|161|0|1'],
+        )
+        with patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                wrong, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertFalse(out['called'])
+        self.assertFalse(out['verified'])
+        self.assertIn('not the unique requested fleet', out['detail'])
+        self.assertNotIn('OnSelectedFleetsRightClick', wrong.code)
+
+        changed = MarkerBridge([
+            fleet_mission_snapshot(target_selected=False),
+            fleet_mission_snapshot(target_selected=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True),
+            fleet_mission_snapshot(
+                target_selected=True, target_checked=True,
+                target_regions=('英吉利海峡',),
+                other_regions=('北海', '波罗的海'),
+            ),
+            fleet_mission_snapshot(
+                target_selected=True, target_checked=True,
+                target_regions=('英吉利海峡',),
+                other_regions=('北海', '波罗的海'),
+            ),
+        ])
+        with patch.object(mc, '_patched_panel',
+                          side_effect=lambda name, anchor, body: body), \
+                patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                changed, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertTrue(out['called'])
+        self.assertFalse(out['verified'])
+        self.assertFalse(out['other_fleets_unchanged'])
+        self.assertIn('another fleet mission changed', out['detail'])
+
+        malformed = MarkerBridge([
+            fleet_mission_snapshot(target_selected=False) + ['mi_nar_fleet|broken|row'],
+        ])
+        with patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                malformed, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertFalse(out['called'])
+        self.assertFalse(out['verified'])
+        self.assertIn('malformed rows', out['detail'])
+        self.assertNotIn('m6_read|', malformed.code)
+
+    def test_naval_mission_area_cleans_unexpected_second_checked_fleet(self):
+        b = MarkerBridge([
+            fleet_mission_snapshot(target_selected=False),
+            fleet_mission_snapshot(target_selected=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True,
+                                   other_checked=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True,
+                                   other_checked=True),
+        ])
+        with patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                b, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertFalse(out['called'])
+        self.assertFalse(out['verified'])
+        self.assertIn('not the only checked formation', out['detail'])
+        self.assertIn("EqualTo_string(MilitaryFormation.GetIDString,'160')", b.code)
+        self.assertIn("EqualTo_string(MilitaryFormation.GetIDString,'161')", b.code)
+        self.assertIn('mi_nar_uncheck_1', b.code)
+
+    def test_naval_mission_area_rejects_wrong_region_or_missing_callback(self):
+        wrong = MarkerBridge([
+            fleet_mission_snapshot(target_selected=False),
+            fleet_mission_snapshot(target_selected=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True,
+                                   target_regions=('北海',)),
+            fleet_mission_snapshot(target_selected=True, target_checked=True,
+                                   target_regions=('北海',)),
+        ])
+        with patch.object(mc, '_patched_panel',
+                          side_effect=lambda name, anchor, body: body), \
+                patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                wrong, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertTrue(out['called'])
+        self.assertFalse(out['verified'])
+        self.assertFalse(out['added'])
+        self.assertEqual(out['added_regions'], ['北海'])
+
+        silent = MarkerBridge([
+            fleet_mission_snapshot(target_selected=False),
+            fleet_mission_snapshot(target_selected=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True,
+                                   target_regions=('英吉利海峡',)),
+            fleet_mission_snapshot(target_selected=True, target_checked=True,
+                                   target_regions=('英吉利海峡',)),
+        ], actions=[])
+        with patch.object(mc, '_patched_panel',
+                          side_effect=lambda name, anchor, body: body), \
+                patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                silent, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertFalse(out['called'])
+        self.assertFalse(out['verified'])
+        self.assertFalse(out['added'])
+
+    def test_naval_mission_area_rejects_ambiguous_marker_nodes(self):
+        b = MarkerBridge([
+            fleet_mission_snapshot(target_selected=False),
+            fleet_mission_snapshot(target_selected=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True),
+        ], observations=[
+            'mi_nar_obs|英吉利海峡|xNODE1|1|0|0|0|1|0|0',
+            'mi_nar_obs|英吉利海峡|xNODE2|1|0|0|0|1|0|0',
+        ])
+        with patch.object(mc, '_patched_panel',
+                          side_effect=lambda name, anchor, body: body), \
+                patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                b, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertFalse(out['called'])
+        self.assertFalse(out['verified'])
+        self.assertIn('multiple sea_node_movement_markers', out['detail'])
+        self.assertNotIn('mi_nar_act|', b.code)
+        self.assertNotIn('OnSelectedFleetsRightClick', b.code)
+
+    def test_naval_mission_area_clears_preexisting_target_check(self):
+        b = MarkerBridge([
+            fleet_mission_snapshot(target_selected=False, target_checked=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True),
+            fleet_mission_snapshot(target_selected=True, target_checked=True,
+                                   target_regions=('英吉利海峡',)),
+            fleet_mission_snapshot(target_selected=True, target_checked=True,
+                                   target_regions=('英吉利海峡',)),
+        ])
+        with patch.object(mc, '_patched_panel',
+                          side_effect=lambda name, anchor, body: body), \
+                patch.object(mc.time, 'sleep'):
+            out = mc.execute(
+                b, 'GBR', '1836.6.1',
+                Action('naval_mission_area', ('160', '英吉利海峡')),
+            )
+        self.assertTrue(out['verified'])
+        self.assertNotIn("name = mi_nar_check", b.code)
+        self.assertIn('mi_nar_uncheck_0', b.code)
 
     def test_naval_mission_create_verified(self):
         before = sample_rows()

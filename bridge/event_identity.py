@@ -6,7 +6,7 @@ from .engine import and_
 
 CATEGORIES = ('none', 'enactment', 'negotiation', 'revolution')
 INDEX = 'PdxGuiWidget.GetIndexInDataModel'
-LOCATION = "Select_CString(Event.GetState.IsValid,Event.GetState.GetIDString,'-')"
+LOCATION = "Select_CString(Event.GetState.IsValid,ToString_int32(Event.GetState.GetID),'-')"
 EXPIRY = 'TimeKeeper.GetCurrentDateWithDiff(Event.GetNumRemainingDays)'
 
 

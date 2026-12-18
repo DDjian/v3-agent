@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .actions import Action, local, local_country
 from .engine import and_, atom, context, emit, model, state
+from .journal_desk import plain
 
 
 KINDS = frozenset({
@@ -167,7 +168,7 @@ def _dependency_source(kind):
 def _dependency_wrap(inner, kind):
     if kind == "overlord_action":
         return context(local_country(), model("Country.GetSubjects", inner))
-    return context(local_country(), context("Country.GetOverlord", inner))
+    return context("AccessPlayer.AccessOverlord", inner)
 
 
 def _dependency_fields():
@@ -182,6 +183,7 @@ def _dependency_fields():
             _bit(action + "IsActivePact"),
             _bit(action + "RequiresConfirmation"),
             _bit("ShouldAskConfirmation(" + action + "ExecuteAction)"),
+            _bit(action + "RequiresApproval"),
             separated=False,
         ),
         action + "GetType.GetNameNoFormatting",
@@ -194,7 +196,7 @@ def _dependency_rows(rows, prefix):
         if not raw.startswith(prefix + "|"):
             continue
         fields = raw[len(prefix) + 1:].split("|", 6)
-        if len(fields) != 7 or len(fields[5]) != 3:
+        if len(fields) != 7 or len(fields[5]) != 4:
             continue
         out.append({
             "type": fields[0], "first_id": fields[1], "first": fields[2],
@@ -202,6 +204,7 @@ def _dependency_rows(rows, prefix):
             "active": fields[5][0] == "1",
             "confirm": fields[5][1] == "1",
             "ask": fields[5][2] == "1",
+            "approval": fields[5][3] == "1",
             "title": _safe(fields[6]),
         })
     return out
@@ -229,6 +232,94 @@ def _dependency_read(b, tag, y, m, kind):
     return list(unique.values())
 
 
+def _dependency_probe_fields():
+    action = "DiplomaticAction."
+    return _cat(
+        action + "GetType.GetKey",
+        action + "GetFirstCountry.GetIDString",
+        action + "GetFirstCountry.GetTagName",
+        action + "GetSecondCountry.GetIDString",
+        action + "GetSecondCountry.GetTagName",
+        _cat(
+            _bit("IsValid(" + action + "ExecuteAction)"),
+            _bit(action + "IsActivePact"),
+            _bit(action + "RequiresApproval"),
+            separated=False,
+        ),
+        "GetDesc(" + action + "ExecuteAction)",
+    )
+
+
+def _dependency_probe_rows(rows, prefix):
+    out = []
+    for raw in rows:
+        if not raw.startswith(prefix + "|"):
+            continue
+        fields = raw[len(prefix) + 1:].split("|", 6)
+        if len(fields) != 7 or len(fields[5]) != 3 or set(fields[5]) - {"0", "1"}:
+            continue
+        out.append({
+            "type": fields[0], "first_id": fields[1], "first": fields[2],
+            "second_id": fields[3], "second": fields[4],
+            "valid": fields[5][0] == "1",
+            "active": fields[5][1] == "1",
+            "approval": fields[5][2] == "1",
+            "reason": _safe(plain(fields[6])),
+        })
+    return out
+
+
+def _dependency_probe(b, tag, y, m, kind, action_type, other, other_id,
+                      first_id=None, first=None):
+    expr = "GetCountryDiplomaticAction(" + atom(action_type) + ",GetPlayer.Self,Country.Self)"
+    gate = and_(
+        local(tag, y, m),
+        _eq("Country.GetIDString", other_id),
+        _eq("Country.GetTagName", other),
+        _eq("DiplomaticAction.GetType.GetKey", action_type),
+        "DiplomaticAction.GetFirstCountry.IsPlayer",
+        _eq("DiplomaticAction.GetSecondCountry.GetIDString", other_id),
+        _eq("DiplomaticAction.GetSecondCountry.GetTagName", other),
+    )
+    if first_id is not None:
+        gate = and_(gate, _eq("DiplomaticAction.GetFirstCountry.GetIDString", first_id))
+    if first is not None:
+        gate = and_(gate, _eq("DiplomaticAction.GetFirstCountry.GetTagName", first))
+    inner = context(expr, state(
+        "dc_dependency_probe", gate,
+        [emit("dc_dependency_probe|", _dependency_probe_fields())], .10,
+    ))
+    rows = b.run(
+        _dependency_wrap(inner, kind), local(tag, y, m),
+        delay=.95, timeout=24,
+    )
+    probes = _dependency_probe_rows(rows, "dc_dependency_probe")
+    return probes[0] if len(probes) == 1 else None
+
+
+def _dependency_probe_matches(probe, action_type, first_id, first, other_id, other):
+    return bool(
+        probe
+        and probe["type"] == action_type
+        and probe["first_id"] == str(first_id)
+        and probe["first"] == first
+        and probe["second_id"] == str(other_id)
+        and probe["second"] == other
+    )
+
+
+def _waiting_response_reason(reason):
+    if not reason:
+        return False
+    if "等待" in reason and any(word in reason for word in ("回应", "答复", "回复")):
+        return True
+    text = reason.casefold()
+    return (
+        any(word in text for word in ("wait", "await", "pending"))
+        and any(word in text for word in ("response", "reply", "answer"))
+    )
+
+
 def _dependency_scan(b, tag, y, m, seat):
     for kind in ("overlord_action", "subject_action"):
         rows = _dependency_read(b, tag, y, m, kind)
@@ -249,14 +340,28 @@ def _dependency_action(b, tag, y, m, kind, args):
     ]
     if len(matches) != 1:
         return {"kind": kind, "called": False, "verified": False,
+                "dispatched": False, "approval_pending": False,
                 "before": before, "after": before, "other": other,
                 "action": action_type, "detail": "dependency action unavailable"}
     row = matches[0]
+    before_probe = _dependency_probe(
+        b, tag, y, m, kind, action_type, other, other_id,
+        row["first_id"], row["first"],
+    )
+    if (not before_probe or not before_probe["valid"] or not _dependency_probe_matches(
+            before_probe, action_type, row["first_id"], row["first"], other_id, other
+    )):
+        return {"kind": kind, "called": False, "verified": False,
+                "dispatched": False, "approval_pending": False,
+                "before": before, "after": before, "other": other,
+                "action": action_type, "detail": "dependency action readback mismatch"}
     _, source = _dependency_source(kind)
-    command = "DiplomaticAction.ExecuteWithConfirmation"
+    command = "DiplomaticAction.ExecuteAction"
     guard = and_(
         _eq("DiplomaticAction.GetType.GetKey", action_type),
         "DiplomaticAction.GetFirstCountry.IsPlayer",
+        _eq("DiplomaticAction.GetFirstCountry.GetIDString", row["first_id"]),
+        _eq("DiplomaticAction.GetFirstCountry.GetTagName", row["first"]),
         _eq("DiplomaticAction.GetSecondCountry.GetIDString", other_id),
         _eq("DiplomaticAction.GetSecondCountry.GetTagName", other),
         "IsValid(DiplomaticAction.ExecuteAction)",
@@ -265,25 +370,36 @@ def _dependency_action(b, tag, y, m, kind, args):
     )
     inner = model(source, state(
         "dc_dependency_do", guard,
-        [emit("dc_dependency_done|", atom(kind)), command], .18))
+        [emit("dc_dependency_done|", atom(kind)), f"Execute({command})"], .18))
     rows = b.run(
         _dependency_wrap(inner, kind), local(tag, y, m),
         delay=1.45, timeout=30,
     )
     called = "dc_dependency_done|" + kind in rows
     after = _dependency_read(b, tag, y, m, kind)
-    same = [
-        item for item in after
-        if item["type"] == action_type and item["other"] == other
-        and int(item["other_id"]) == other_id
-    ]
-    changed = len(same) != 1 or same[0]["active"] != row["active"]
-    pending = bool(called and not changed and (row["confirm"] or row["ask"]))
+    after_probe = _dependency_probe(
+        b, tag, y, m, kind, action_type, other, other_id,
+        before_probe["first_id"], before_probe["first"],
+    )
+    confirmed = bool(
+        called and _dependency_probe_matches(
+            after_probe, action_type, before_probe["first_id"], before_probe["first"],
+            before_probe["second_id"], before_probe["second"],
+        )
+    )
+    changed = bool(confirmed and after_probe["active"] != before_probe["active"])
+    pending = bool(
+        confirmed and not changed and after_probe["approval"] and not after_probe["valid"]
+        and not _waiting_response_reason(before_probe["reason"])
+        and _waiting_response_reason(after_probe["reason"])
+    )
+    verified = True if changed else (None if pending else False)
     return {
-        "kind": kind, "called": bool(called),
-        "verified": None if pending else bool(called and changed),
+        "kind": kind, "called": bool(called), "verified": verified,
+        "dispatched": bool(changed or pending),
         "before": before, "after": after, "other": other,
-        "action": action_type, "confirmation_pending": pending,
+        "before_probe": before_probe, "after_probe": after_probe,
+        "action": action_type, "approval_pending": pending,
     }
 
 

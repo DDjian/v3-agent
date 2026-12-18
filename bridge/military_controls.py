@@ -6,6 +6,9 @@ and read the same fields again to decide whether the state actually changed.
 """
 from __future__ import annotations
 
+from collections import Counter
+import time
+
 from .actions import Action, eq
 from .engine import actor, and_, atom, context, emit, model, state
 from .military_scans import MF, NM, gate, read, S, cat
@@ -54,11 +57,19 @@ def scan(b, turn, seat):
     except Exception as exc:  # a missing deploy panel must not kill the whole seat scan
         seat.status['military_controls']['deploy'] = {'error': str(exc)}
         disc = None
-    _choices(seat, d, disc)
+    try:
+        naval_areas = _scan_naval_areas(b, seat.tag, date, d)
+    except (OSError, RuntimeError, ValueError) as exc:
+        seat.status['military_controls']['naval_area_error'] = str(exc)
+        naval_areas = []
+    _choices(seat, d, disc, naval_areas)
 
 
-def _choices(seat, d, disc):
+def _choices(seat, d, disc, naval_areas=()):
     seen = set()
+    areas_by_fleet = {}
+    for fleet, region in naval_areas:
+        areas_by_fleet.setdefault(str(fleet), []).append(str(region))
 
     def add(kind, *args):
         args = tuple(str(a) for a in args)
@@ -92,6 +103,11 @@ def _choices(seat, d, disc):
             add('fleet_replace_lost', f['id'])
         if f['can_disband'] and not f['disband_asks']:
             add('disband_formation', 'fleet', f['id'])
+        if _has_naval_area_room(f):
+            existing = set(d.get('mission_regions', {}).get(f['id'], ()))
+            for region in areas_by_fleet.get(f['id'], ()):
+                if region not in existing:
+                    add('naval_mission_area', f['id'], region)
         for name, flags in d['mission_types'].get(f['id'], {}).items():
             if flags['create'] and name != f['mission_type']:
                 add('naval_mission_create', f['id'], name)
@@ -788,10 +804,40 @@ def _naval_mission_stop(b, tag, date, args):
                     'mission_type': a['mission_type'] if a else None}, fleet=fleet)
 
 
-PANEL = 'military_formation_panel.gui'
 MARKERS = 'map_markers.gui'
-PANEL_ANCHOR = 'datacontext = "[FormationPanel.GetFormation]"'
-MARKER_ANCHOR = 'datacontext = "[SeaNodeMarker]"'
+MARKER_BUTTON_ANCHOR = (
+    '\tname = "sea_node_movement_marker"\n'
+    '\tlayer = layer_map_markers\n'
+    '\tallow_outside = yes\n'
+    '\tmax_update_rate = 8\n'
+    '\tcontainer = {\n'
+    '\t\tparentanchor = center\n'
+    '\t\tresizeparent = yes\n'
+    '\t\tonmousehierarchyenter = "[GetVariableSystem.Set(Concatenate(\'sea_node_movement_marker_highlight\', SeaNodeMovementMarker.GetSeaNode.GetID), \'true\')]"\n'
+    '\t\tonmousehierarchyleave = "[GetVariableSystem.Clear(Concatenate(\'sea_node_movement_marker_highlight\', SeaNodeMovementMarker.GetSeaNode.GetID))]"\n'
+    '\t\tallow_outside = yes\n'
+    '\t\ttooltip_enabled = "[Not(RightClickMenuManager.IsSelectNavalMissionTypeForSeaNodeOpen)]"\n'
+    '\t\ttooltip = "SEA_NODE_MOVEMENT_MARKER_TOOLTIP"\n'
+    '\n'
+    '\t\ttooltipwidget = {\n'
+    '\t\t\tRegularTooltip_SeaNodeMovementMarker = {}\n'
+    '\t\t}\n'
+    '\n'
+    '\t\tmovement_marker_hover_vfx = {\n'
+    '\t\t\tvisible = "[And(GetVariableSystem.Exists(Concatenate(\'sea_node_movement_marker_highlight\', SeaNodeMovementMarker.GetSeaNode.GetID)), SeaNodeMovementMarker.CanDeploySelectedFormationsToSeaNode)]"\n'
+    '\t\t}\n'
+    '\n'
+    '\t\tmovement_marker_click_vfx = {}\n'
+    '\n'
+    '\t\t### Green circle highlight with existing naval mission and valid sea region addition\n'
+    '\t\tbutton = {\n'
+    '\t\t\tvisible = "[SeaNodeMovementMarker.GetSeaNode.WouldAddSeaRegionToSelectedFleetMissions]"\n'
+    '\t\t\tsize = { 250% 250% }\n'
+    '\t\t\talpha = 0.8\n'
+    '\t\t\tonclick = "[InformationPanelBar.OpenSeaRegionPanelTab(SeaNodeMovementMarker.GetSeaNode.Self, \'navy\')]"\n'
+    '\t\t\tonrightclick = "[SeaNodeMovementMarker.GetSeaNode.OnSelectedFleetsRightClick(PdxGuiWidget.AccessSelf)]"'
+)
+MARKER_LATCH = 'mi_nar_action_fired'
 
 
 def _patched_panel(name, anchor, body):
@@ -802,79 +848,555 @@ def _patched_panel(name, anchor, body):
     return src.replace(anchor, anchor + '\n' + body, 1)
 
 
-def _naval_mission_area(b, tag, date, args):
-    """Experimental: first sea-region binding through the map interaction.
+def _fleets_state(b, tag, date):
+    """Read all fleets, their checked state, and exact mission sea-region lists."""
+    g = gate(tag, date)
+    fields = cat(
+        MF + 'GetIDString', MF + 'GetNameNoFormatting',
+        S(MF + 'IsArmy'), S(MF + 'IsFleet'),
+        S(MF + 'IsSelected'), S(MF + 'IsChecked'), S(MF + 'HasNavalMission'),
+        'Select_CString(' + MF + 'HasNavalMission,' +
+        MF + 'GetNavalMission.GetType.GetNameNoFormatting,\'-\')',
+        'Select_CString(' + MF + 'HasNavalMission,ToString_int32(' +
+        MF + 'GetNavalMission.GetNumSeaRegions),\'-\')',
+        'ToString_int32(' + MF + 'GetNumShips)',
+    )
+    fleet = state('mi_nar_fleet', g, [emit('mi_nar_fleet|', fields)], .13)
+    fleet += model('MilitaryFormation.GetNavalMissionSeaRegions',
+                   state('mi_nar_region', g, [emit('mi_nar_region|', cat(
+                       MF + 'GetIDString', 'StateRegion.GetNameNoFormatting'))], .12))
+    rows = b.run(context(actor(tag), model('Country.GetMilitaryFormationsFleet', fleet)),
+                 guard=g, delay=1.0, timeout=22)
+    out = {'fleets': [], 'regions': {}, 'errors': []}
+    for row in rows:
+        text = str(row)
+        values = text.split('|')
+        if text.startswith('mi_nar_fleet|') and len(values) == 11:
+            try:
+                num_regions = None if values[9] == '-' else int(values[9])
+                ships = int(values[10])
+            except ValueError:
+                out['errors'].append(text)
+                continue
+            out['fleets'].append({
+                'id': values[1], 'name': values[2],
+                'is_army': values[3] == '1', 'is_fleet': values[4] == '1',
+                'selected': values[5] == '1', 'checked': values[6] == '1',
+                'has_mission': values[7] == '1',
+                'mission_type': None if values[8] == '-' else values[8],
+                'num_sea_regions': num_regions, 'ships': ships,
+            })
+        elif text.startswith('mi_nar_region|'):
+            rest = text[len('mi_nar_region|'):]
+            ident, sep, name = rest.partition('|')
+            if sep and ident:
+                out['regions'].setdefault(ident, []).append(name)
+        elif text:
+            out['errors'].append(text)
+    return out
 
-    Follows the exact path measured in reports/live-gbr/sea-live (panel -> edit mode ->
-    SeaNodeMovementMarker -> AssignSelectedFleetsToNewMissionInRegion).  That live run ended
-    with nsea still 0, so ``verified`` is only true when GetNumSeaRegions actually grew.
+
+def _unique_fleet(snapshot, ident):
+    matches = [row for row in snapshot['fleets'] if row['id'] == str(ident)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _regions(snapshot, fleet):
+    return list(snapshot.get('regions', {}).get(str(fleet), ()))
+
+
+def _checked_ids(snapshot):
+    return sorted(row['id'] for row in snapshot['fleets'] if row['checked'])
+
+
+def _mission_view(fleet, regions):
+    return {
+        'name': fleet['name'],
+        'mission_type': fleet['mission_type'],
+        'num_sea_regions': fleet['num_sea_regions'],
+        'regions': list(regions),
+    }
+
+
+def _mission_delta(before_regions, after_regions):
+    before_counts = Counter(before_regions)
+    after_counts = Counter(after_regions)
+    added = sorted((after_counts - before_counts).elements())
+    removed = sorted((before_counts - after_counts).elements())
+    unique = all(count == 1 for count in before_counts.values()) and \
+        all(count == 1 for count in after_counts.values())
+    return added, removed, unique
+
+
+def _other_fleets_unchanged(before, after, fleet):
+    if before.get('errors') or after.get('errors'):
+        return False
+    before_ids = [row['id'] for row in before['fleets']]
+    after_ids = [row['id'] for row in after['fleets']]
+    if len(before_ids) != len(set(before_ids)) or len(after_ids) != len(set(after_ids)):
+        return False
+    if set(before_ids) != set(after_ids):
+        return False
+    after_by_id = {row['id']: row for row in after['fleets']}
+    for row in before['fleets']:
+        if row['id'] == str(fleet):
+            continue
+        other = after_by_id[row['id']]
+        if (other['name'], other['is_army'], other['is_fleet'], other['has_mission'],
+                other['mission_type'], other['num_sea_regions'], other['ships']) != (
+                row['name'], row['is_army'], row['is_fleet'], row['has_mission'],
+                row['mission_type'], row['num_sea_regions'], row['ships']):
+            return False
+        if Counter(_regions(before, row['id'])) != Counter(_regions(after, row['id'])):
+            return False
+    return True
+
+
+def _marker_aux(b, tag, guard):
+    body = state('mi_nar_aux', guard, [
+        "GetVariableSystem.Clear('" + MARKER_LATCH + "')",
+        'RightClickMenuManager.Close',
+    ], .12)
+    b.run(context(actor(tag), body), guard=guard, delay=.50, timeout=15, report=False)
+
+
+def _marker_observe_panel(guard, region=None):
+    hit = guard if region is None else and_(guard, eq(
+        'SeaNodeMovementMarker.GetSeaNode.GetStateRegion.GetNameNoFormatting', region))
+    fields = cat(
+        'SeaNodeMovementMarker.GetSeaNode.GetStateRegion.GetNameNoFormatting',
+        'SeaNodeMovementMarker.GetSeaNode.GetID',
+        S('SeaNodeMovementMarker.GetSeaNode.WouldAddSeaRegionToSelectedFleetMissions'),
+        S('SeaNodeMovementMarker.GetSeaNode.WouldRemoveSeaRegionFromSelectedFleetMissions'),
+        S('SeaNodeMovementMarker.GetSeaNode.WouldSelectNewMissionForSelectedFleets'),
+        S('SeaNodeMovementMarker.GetSeaNode.WouldCancelSelectedFleetMissions'),
+        S('SeaNodeMovementMarker.GetSeaNode.IsSelectionEditingNavalMission'),
+        S('SeaNodeMovementMarker.HasActiveSupplyNetwork'),
+        S('SeaNodeMovementMarker.HasCheckedMilitaryPanelFleets'),
+    )
+    body = state('mi_nar_obs', hit, [emit('mi_nar_obs|', fields)], .13)
+    return _patched_panel(MARKERS, MARKER_BUTTON_ANCHOR, body)
+
+
+def _parse_marker_observations(rows):
+    out = []
+    for row in rows:
+        text = str(row)
+        if not text.startswith('mi_nar_obs|'):
+            continue
+        values = text.split('|')
+        if len(values) == 10:
+            out.append({
+                'region': values[1], 'node_id': values[2],
+                'would_add': values[3] == '1',
+                'would_remove': values[4] == '1',
+                'would_select_new': values[5] == '1',
+                'would_cancel': values[6] == '1',
+                'is_selection_editing': values[7] == '1',
+                'has_active_supply_network': values[8] == '1',
+                'has_checked_fleets': values[9] == '1',
+            })
+    return out
+
+
+def _marker_add_candidates(observations, region=None):
+    return [
+        row for row in observations
+        if (region is None or row['region'] == region)
+        and row['would_add'] and row['node_id']
+    ]
+
+
+def _unique_marker_regions(observations, existing=()):
+    grouped = {}
+    for row in observations:
+        region = row.get('region')
+        if region:
+            grouped.setdefault(region, []).append(row)
+    out = []
+    excluded = set(existing)
+    for region, rows in grouped.items():
+        if region in excluded or len(rows) != 1:
+            continue
+        row = rows[0]
+        if row['would_add'] and row['node_id']:
+            out.append(region)
+    return out
+
+
+def _marker_action_panel(guard, region, node_id):
+    node_match = eq(
+        "Concatenate('',SeaNodeMovementMarker.GetSeaNode.GetID)", node_id)
+    hit = and_(
+        guard,
+        eq('SeaNodeMovementMarker.GetSeaNode.GetStateRegion.GetNameNoFormatting', region),
+        node_match,
+        'SeaNodeMovementMarker.GetSeaNode.WouldAddSeaRegionToSelectedFleetMissions',
+        'Not(GetVariableSystem.Exists(\'' + MARKER_LATCH + '\'))',
+    )
+    fields = cat(
+        atom(region),
+        'SeaNodeMovementMarker.GetSeaNode.GetID',
+        S('SeaNodeMovementMarker.GetSeaNode.WouldAddSeaRegionToSelectedFleetMissions'),
+        S('SeaNodeMovementMarker.GetSeaNode.IsSelectionEditingNavalMission'),
+        atom('OnSelectedFleetsRightClick(PdxGuiWidget.AccessSelf)'),
+    )
+    body = state('mi_nar_act', hit, [
+        emit('mi_nar_act|', fields),
+        "GetVariableSystem.Set('" + MARKER_LATCH + "','true')",
+        'SeaNodeMovementMarker.GetSeaNode.OnSelectedFleetsRightClick(PdxGuiWidget.AccessSelf)',
+    ], .16)
+    return _patched_panel(MARKERS, MARKER_BUTTON_ANCHOR, body)
+
+
+def _parse_marker_actions(rows):
+    out = []
+    for row in rows:
+        text = str(row)
+        if not text.startswith('mi_nar_act|'):
+            continue
+        values = text.split('|')
+        if len(values) == 6:
+            out.append({
+                'region': values[1], 'node_id': values[2],
+                'would_add_at_call': values[3] == '1',
+                'is_selection_editing': values[4] == '1',
+                'callback': values[5],
+            })
+    return out
+
+
+def _observe_markers(b, tag, guard, region=None):
+    rows = b.run(
+        context(actor(tag), ''), guard=guard, delay=1.25, timeout=26,
+        panels={MARKERS: _marker_observe_panel(guard, region)},
+    )
+    return _parse_marker_observations(rows)
+
+
+def _select_marker_fleet(b, tag, date, fleet):
+    from .formation_selection import observe as observe_formation
+    return observe_formation(b, tag, date, 'fleet:' + str(fleet), select=True)
+
+
+def _toggle_marker_fleet_checked(b, tag, guard, fleet):
+    toggle = model('Country.GetMilitaryFormationsFleet', state(
+        'mi_nar_check',
+        and_(guard, eq(MF + 'GetIDString', fleet), 'Not(' + MF + 'IsChecked)'),
+        ['MilitaryFormation.ToggleChecked'], .18))
+    b.run(context(actor(tag), toggle), guard=guard, delay=.85, timeout=20, report=False)
+
+
+def _ensure_only_checked_fleet(b, tag, date, guard, fleet, snapshot, *, confirm=False):
+    if snapshot.get('errors'):
+        return snapshot, None, 'fleet state scan contained malformed rows'
+    foreign = [ident for ident in _checked_ids(snapshot) if ident != fleet]
+    if foreign:
+        return snapshot, _unique_fleet(snapshot, fleet), 'another fleet is checked'
+    row = _unique_fleet(snapshot, fleet)
+    if row is None:
+        return snapshot, None, 'requested fleet is missing'
+    toggled = False
+    if not row['checked']:
+        _toggle_marker_fleet_checked(b, tag, guard, fleet)
+        toggled = True
+    if toggled or confirm:
+        snapshot = _fleets_state(b, tag, date)
+        row = _unique_fleet(snapshot, fleet)
+    if _checked_ids(snapshot) != [fleet] or row is None or not row['checked']:
+        return snapshot, row, 'target fleet is not the only checked formation'
+    return snapshot, row, None
+
+
+def _uncheck_fleets(b, tag, guard, fleet_ids):
+    body = ''
+    for index, ident in enumerate(sorted(set(str(value) for value in fleet_ids))):
+        body += model('Country.GetMilitaryFormationsFleet', state(
+            'mi_nar_uncheck_' + str(index),
+            and_(guard, eq(MF + 'GetIDString', ident), MF + 'IsChecked'),
+            ['MilitaryFormation.ToggleChecked'], .14))
+    if body:
+        b.run(context(actor(tag), body), guard=guard, delay=.75, timeout=18, report=False)
+
+
+def _deselect_fleet(b, tag, guard, fleet):
+    body = model('Country.GetMilitaryFormationsFleet', state(
+        'mi_nar_deselect',
+        and_(guard, eq(MF + 'GetIDString', fleet), MF + 'IsSelected'),
+        ['MilitaryFormation.Deselect'], .14))
+    b.run(context(actor(tag), body), guard=guard, delay=.75, timeout=18, report=False)
+
+
+def _has_naval_area_room(fleet):
+    count, capacity = fleet.get('num_sea_regions'), fleet.get('max_sea_regions')
+    return bool(
+        fleet.get('has_mission') and count is not None and capacity is not None
+        and count < capacity
+    )
+
+
+def _scan_naval_areas(b, tag, date, d):
+    eligible = [
+        fleet for fleet in d['fleets']
+        if _has_naval_area_room(fleet)
+        and fleet['num_sea_regions'] == len(d['mission_regions'].get(fleet['id'], ()))
+    ]
+    if not eligible:
+        return []
+
+    baseline = _fleets_state(b, tag, date)
+    if baseline.get('errors'):
+        return []
+    ids = [row['id'] for row in baseline['fleets']]
+    if len(ids) != len(set(ids)):
+        return []
+    checked_before = _checked_ids(baseline)
+    selected_before = sorted(row['id'] for row in baseline['fleets'] if row['selected'])
+    if len(checked_before) > 1 or len(selected_before) > 1:
+        return []
+    if checked_before and selected_before and checked_before != selected_before:
+        return []
+
+    focused = (checked_before or selected_before or [None])[0]
+    eligible_ids = {fleet['id'] for fleet in eligible}
+    if focused is not None and focused not in eligible_ids:
+        return []
+    targets = [fleet for fleet in eligible if focused is None or fleet['id'] == focused]
+    guard = gate(tag, date)
+    out = []
+    for fleet in targets:
+        ident = fleet['id']
+        added_selection = ident not in selected_before
+        added_check = ident not in checked_before
+        try:
+            selection = _select_marker_fleet(b, tag, date, ident)
+            if selection.get('selected') != ['fleet:' + ident]:
+                continue
+            current = _fleets_state(b, tag, date)
+            row = _unique_fleet(current, ident)
+            if current.get('errors') or row is None or not row['is_fleet'] \
+                    or row['is_army'] or not row['has_mission'] \
+                    or row['selected'] is not True \
+                    or row['checked'] != (ident in checked_before):
+                continue
+            checked, row, error = _ensure_only_checked_fleet(
+                b, tag, date, guard, ident, current)
+            if error or row is None or checked.get('errors'):
+                continue
+            existing = _regions(checked, ident)
+            if (not row['selected'] or row['mission_type'] != fleet['mission_type']
+                    or row['num_sea_regions'] != len(existing)
+                    or Counter(existing) != Counter(d['mission_regions'].get(ident, ()))):
+                continue
+            observations = _observe_markers(b, tag, guard)
+            for region in _unique_marker_regions(observations, existing):
+                out.append((ident, region))
+        finally:
+            try:
+                if added_check:
+                    _uncheck_fleets(b, tag, guard, [ident])
+            finally:
+                if added_selection:
+                    _deselect_fleet(b, tag, guard, ident)
+    return out
+
+
+def _naval_mission_area(b, tag, date, args):
+    """Add one exact sea region to one fleet's existing mission.
+
+    The 1.15.3 interaction is the green ``sea_node_movement_marker`` button backed by
+    ``OnSelectedFleetsRightClick(PdxGuiWidget.AccessSelf)``.  Success requires the same
+    fleet and mission, exactly one new target region, and no change to any other fleet.
     """
     fleet, region = str(args[0]), str(args[1])
-    before = read(b, tag, date)
-    f = _fleet(before, fleet)
-    if f is None or not f['has_mission']:
-        return _result('naval_mission_area', False, False, detail='fleet has no naval mission')
-    from . import engine as _engine
+    before = _fleets_state(b, tag, date)
+    f = _unique_fleet(before, fleet)
+    before_regions = _regions(before, fleet)
+    if before.get('errors'):
+        return _result(
+            'naval_mission_area', False, False, None, None,
+            fleet=fleet, region=region, added=False, already_present=False,
+            errors=before['errors'],
+            detail='fleet or mission scan contained malformed rows',
+        )
+    if f is None or not f['is_fleet'] or f['is_army'] or not f['has_mission']:
+        return _result(
+            'naval_mission_area', False, False, None, None,
+            fleet=fleet, region=region, added=False, already_present=False,
+            detail='fleet not in scan or has no naval mission',
+        )
+    mission_type = f['mission_type']
+    if region in before_regions:
+        view = _mission_view(f, before_regions)
+        return _result(
+            'naval_mission_area', False, True, view, view,
+            fleet=fleet, region=region, mission_type=mission_type,
+            added=False, already_present=True,
+            added_regions=[], removed_regions=[], exact_region_added=False,
+            detail='sea region already enumerated in mission',
+        )
+    checked_before = _checked_ids(before)
+    foreign_checked = [ident for ident in checked_before if ident != fleet]
+    if foreign_checked:
+        view = _mission_view(f, before_regions)
+        return _result(
+            'naval_mission_area', False, False, view, None,
+            fleet=fleet, region=region, mission_type=mission_type,
+            added=False, already_present=False, checked_before=checked_before,
+            detail='another fleet is checked; refusing a multi-fleet mission change',
+        )
+    added_selection = f['selected'] is not True
+    selection = _select_marker_fleet(b, tag, date, fleet)
+    if selection.get('selected') != ['fleet:' + fleet]:
+        if added_selection:
+            try:
+                _deselect_fleet(b, tag, gate(tag, date), fleet)
+            except Exception:
+                pass
+        view = _mission_view(f, before_regions)
+        return _result(
+            'naval_mission_area', False, False, view, None,
+            fleet=fleet, region=region, mission_type=mission_type,
+            selection=selection, added=False, already_present=False,
+            detail='formation selection is not the unique requested fleet',
+        )
     g = gate(tag, date)
+    called, checked_at_call = False, []
     try:
-        st = state('mi_nar_open', and_(g, eq(MF + 'GetIDString', fleet)),
-                   ['InformationPanelBar.OpenMilitaryFormationPanel(MilitaryFormation.Self)'], .1)
-        b.run(context(actor(tag), model('Country.GetMilitaryFormationsFleet', st)),
-              guard=g, delay=.8, report=False)
-        if PANEL not in _engine.PANELS:
-            _engine.PANELS = _engine.PANELS + (PANEL,)
-        st2 = state('mi_nar_edit', and_(g, eq(MF + 'GetIDString', fleet), MF + 'HasNavalMission',
-                                         'Not(MapInteractions.HasSelectionEditNavalMissionInteraction)'),
-                    [MF + 'OnEditMissionSeaRegionsClicked'], .1)
-        b.run(context(actor(tag), ''), guard=g, delay=.8, report=False,
-              panels={PANEL: _patched_panel(PANEL, PANEL_ANCHOR, st2)})
-        probe = state('mi_nar_probe', g, [emit('mi_nar_probe|', cat(
-            S('MapInteractions.HasSelectionEditNavalMissionInteraction'),
-            S('MapInteractions.HasAnyActiveMapInteraction')))], .1)
-        rows = b.run(context(actor(tag), probe), guard=g, delay=.8)
-        p = next((r.split('|')[1:] for r in rows if r.startswith('mi_nar_probe|')), None)
-        if not p or p[0] != '1':
-            return _result('naval_mission_area', False, False, detail='selection edit interaction did not open')
-        scan = state('mi_nar_scan', and_(
-            g, eq('SeaNodeMovementMarker.GetSeaNode.GetStateRegion.GetNameNoFormatting', region)),
-            [emit('mi_nar_scan|', cat(
-                S('SeaNodeMovementMarker.GetSeaNode.WouldAddSeaRegionToSelectedFleetMissions'),
-                S('SeaNodeMovementMarker.GetSeaNode.IsSelectionEditingNavalMission')))], .1)
-        rows = b.run(context(actor(tag), ''), guard=g, delay=.8,
-                     panels={MARKERS: _patched_panel(MARKERS, MARKER_ANCHOR, scan)})
-        hit = next((r.split('|')[1:] for r in rows if r.startswith('mi_nar_scan|')), None)
-        if not hit or hit[0] != '1':
-            return _result('naval_mission_area', False, False, detail='sea region not addable',
-                           region=region)
-        cmd = ('SeaNodeMovementMarker.GetSeaNode.AssignSelectedFleetsToNewMissionInRegion('
-               'GetSelectedFleetsNavalMissionType)')
-        st3 = state('mi_nar_apply', and_(
-            g, eq('SeaNodeMovementMarker.GetSeaNode.GetStateRegion.GetNameNoFormatting', region),
-            'SeaNodeMovementMarker.GetSeaNode.IsSelectionEditingNavalMission',
-            'SeaNodeMovementMarker.GetSeaNode.WouldAddSeaRegionToSelectedFleetMissions',
-            'IsValid(' + cmd + ')'),
-            [emit('mi_nar_apply|', atom('1')), 'Execute(' + cmd + ')'], .1)
-        rows = b.run(context(actor(tag), ''), guard=g, delay=.8,
-                     panels={MARKERS: _patched_panel(MARKERS, MARKER_ANCHOR, st3)})
-        called = _marker(rows, 'mi_nar_apply')
-        after = read(b, tag, date)
-        a = _fleet(after, fleet)
-        grew = (a is not None and (a['num_sea_regions'] or 0) > (f['num_sea_regions'] or 0))
-        return _result('naval_mission_area', called, called and grew,
-                       {'num_sea_regions': f['num_sea_regions']},
-                       {'num_sea_regions': a['num_sea_regions'] if a else None},
-                       fleet=fleet, region=region)
+        current = _fleets_state(b, tag, date)
+        cf = _unique_fleet(current, fleet)
+        if cf is None or not cf['has_mission'] or cf['mission_type'] != mission_type \
+                or cf['selected'] is not True:
+            return _result(
+                'naval_mission_area', False, False,
+                _mission_view(f, before_regions), None,
+                fleet=fleet, region=region, mission_type=mission_type,
+                selection=selection, added=False, already_present=False,
+                detail='formation panel lost the requested fleet or mission',
+            )
+        if any(ident != fleet for ident in _checked_ids(current)):
+            return _result(
+                'naval_mission_area', False, False,
+                _mission_view(f, before_regions), None,
+                fleet=fleet, region=region, mission_type=mission_type,
+                selection=selection, checked_before=_checked_ids(current),
+                added=False, already_present=False,
+                detail='another fleet became checked; refusing a multi-fleet mission change',
+            )
+        checked_snapshot, cf, check_error = _ensure_only_checked_fleet(
+            b, tag, date, g, fleet, current, confirm=True)
+        checked_at_call = _checked_ids(checked_snapshot)
+        if check_error or cf is None or checked_at_call != [fleet] or not cf['checked']:
+            view = _mission_view(f, before_regions)
+            return _result(
+                'naval_mission_area', False, False, view, None,
+                fleet=fleet, region=region, mission_type=mission_type,
+                selection=selection, checked_before=checked_before,
+                checked_at_call=checked_at_call, added=False, already_present=False,
+                detail='target fleet is not the only checked formation',
+            )
+        _marker_aux(b, tag, g)
+        observations = _observe_markers(b, tag, g, region)
+        candidates = _marker_add_candidates(observations, region)
+        if not candidates:
+            view = _mission_view(f, before_regions)
+            return _result(
+                'naval_mission_area', False, False,
+                view, _mission_view(cf, _regions(checked_snapshot, fleet)),
+                fleet=fleet, region=region, mission_type=mission_type,
+                selection=selection, checked_before=checked_before,
+                checked_at_call=checked_at_call, observations=observations,
+                added=False, already_present=False,
+                detail='no sea_node_movement_marker offers this region',
+            )
+        if len(candidates) != 1:
+            view = _mission_view(f, before_regions)
+            return _result(
+                'naval_mission_area', False, False,
+                view, _mission_view(cf, _regions(checked_snapshot, fleet)),
+                fleet=fleet, region=region, mission_type=mission_type,
+                selection=selection, checked_before=checked_before,
+                checked_at_call=checked_at_call, observations=observations,
+                added=False, already_present=False,
+                detail='multiple sea_node_movement_markers offer this region',
+            )
+        node_id = candidates[0]['node_id']
+        _marker_aux(b, tag, g)
+        rows = b.run(
+            context(actor(tag), ''), guard=g, delay=1.35, timeout=28,
+            panels={MARKERS: _marker_action_panel(g, region, node_id)},
+        )
+        actions = _parse_marker_actions(rows)
+        called = any(
+            row['region'] == region and row['node_id'] == str(node_id)
+            and row['would_add_at_call']
+            and row['callback'] == 'OnSelectedFleetsRightClick(PdxGuiWidget.AccessSelf)'
+            for row in actions
+        )
+        time.sleep(.45)
+        after = _fleets_state(b, tag, date)
+        af = _unique_fleet(after, fleet)
+        after_regions = _regions(after, fleet)
+        added_regions, removed_regions, unique_regions = _mission_delta(
+            before_regions, after_regions)
+        exact_added = (
+            added_regions == [region] and not removed_regions and unique_regions
+        )
+        same = bool(
+            af is not None and af['name'] == f['name']
+            and af['is_fleet'] and not af['is_army']
+            and af['has_mission'] and af['mission_type'] == mission_type
+            and af['ships'] == f['ships']
+        )
+        other_unchanged = _other_fleets_unchanged(before, after, fleet)
+        verified = bool(called and same and exact_added and other_unchanged)
+        detail = None
+        if not called:
+            detail = 'OnSelectedFleetsRightClick callback row missing'
+        elif not same:
+            detail = 'fleet identity, ships, or mission type changed'
+        elif not exact_added:
+            detail = 'mission sea regions did not add exactly the requested region'
+        elif not other_unchanged:
+            detail = 'another fleet mission changed'
+        after_view = (
+            _mission_view(af, after_regions) if af is not None
+            else {'mission_type': None, 'num_sea_regions': None, 'regions': after_regions}
+        )
+        return _result(
+            'naval_mission_area', called, verified,
+            _mission_view(f, before_regions), after_view,
+            fleet=fleet, region=region, mission_type=mission_type,
+            selection=selection, checked_before=checked_before,
+            checked_at_call=checked_at_call, checked_after=_checked_ids(after),
+            observations=observations, actions=actions, target_node_id=node_id,
+            added=verified, already_present=False,
+            added_regions=added_regions, removed_regions=removed_regions,
+            exact_region_added=exact_added, same_fleet_same_mission=same,
+            other_fleets_unchanged=other_unchanged, detail=detail,
+        )
     finally:
         try:
-            rst = state('mi_nar_reset', and_(g, 'MapInteractions.HasAnyActiveMapInteraction'),
-                        ['MapInteractions.ResetActiveMapInteraction'], .1)
-            rst += state('mi_nar_reset2', and_(g, 'MapListPanelManager.HasCurrentInteraction'),
-                         ['MapListPanelManager.ResetActiveMapInteraction'], .1)
-            b.run(context(actor(tag), rst), guard=g, delay=.8, report=False)
-            cl = state('mi_nar_close', and_(g, 'FormationPanel.GetFormation.IsValid',
-                                            eq('FormationPanel.GetFormation.GetIDString', fleet)),
-                       ['InformationPanelBar.ClosePanel'], .1)
-            b.run(context(actor(tag), cl), guard=g, delay=.8, report=False)
+            _marker_aux(b, tag, g)
+        except Exception:
+            pass
+        try:
+            cleanup = _fleets_state(b, tag, date)
+            _uncheck_fleets(b, tag, g, _checked_ids(cleanup))
+        except Exception:
+            pass
+        try:
+            if added_selection:
+                _deselect_fleet(b, tag, g, fleet)
+        except Exception:
+            pass
+        try:
+            close = state(
+                'mi_nar_close',
+                and_(g, "InformationPanelBar.IsPanelOpen('military')"),
+                ['InformationPanelBar.ClosePanel'], .20,
+            )
+            b.run(context(actor(tag), close), guard=g, delay=.65, timeout=15, report=False)
         except Exception:
             pass
 

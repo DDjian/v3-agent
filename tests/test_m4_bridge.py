@@ -44,10 +44,17 @@ def ownership_rows(*, privatized=0, toggle=1, levels=(1, 2), private_levels=2):
     return rows
 
 
-def company_read(available=(), companies=()):
-    rows = [f"m4_r_company_available|{key}|{name}" for key, name in available]
+def company_read(available=(), companies=(), slots=None):
+    if slots is None:
+        used = len(companies)
+        slots = (used, max(used, 2))
+    rows = [
+        f"m4_r_company_slots|{slots[0]}|{slots[1]}",
+        *[f"m4_r_company_available|{key}|{name}" for key, name in available],
+    ]
     for company in companies:
-        rows.append(f"m4_r_company|{company['id']}|{company['name']}|1")
+        can_disband = "1" if company.get("can_disband", True) else "0"
+        rows.append(f"m4_r_company|{company['id']}|{company['name']}|{can_disband}")
         for key, name, active in company.get("charters", ()):
             rows.append(f"m4_r_company_charter|{company['id']}|{key}|{name}|{active}|1")
     return rows
@@ -96,10 +103,12 @@ class M4Scan(unittest.TestCase):
             "m4_s_building|b:2|furniture_manufactory|State One|2|1|1",
             "m4_s_nat_mask|b:2|1|0000000000000000",
             "m4_s_building_owner|b:2|2|1",
+            "m4_s_company_slots|2|2",
             "m4_s_company_available|company_steel|Steel Company",
             "m4_s_company|c:1|Steel Works|1",
             "m4_s_charter|c:1|charter_coal|Coal Charter|0|1",
             "m4_s_charter|c:1|charter_iron|Iron Charter|1|1",
+            "m4_s_company|c:2|Old Company|0",
             "m4_s_movement|m:1|Land Reform|425|612|0|0|1|1",
             "m4_s_movement|m:2|Old Guard|100|200|1|1|1|1",
             "m4_s_formation|f:germany|0|0|1",
@@ -122,10 +131,16 @@ class M4Scan(unittest.TestCase):
         self.assertNotIn("private_levels", seat.status["building_ownership"][0])
         self.assertEqual(seat.status["companies"]["available"],
                          [{"key": "company_steel", "name": "Steel Company"}])
+        self.assertEqual(seat.status["companies"]["slots"],
+                         {"used": 2, "max": 2, "free": 0})
         company = seat.status["companies"]["established"][0]
         self.assertEqual(company["id"], "c:1")
+        self.assertTrue(company["can_disband"])
         self.assertTrue(company["charters"][0]["can_grant"])
         self.assertTrue(company["charters"][1]["can_revoke"])
+        self.assertFalse(seat.status["companies"]["established"][1]["can_disband"])
+        self.assertIn(Action("company_disband", ("c:1",)), seat.choices)
+        self.assertNotIn(Action("company_disband", ("c:2",)), seat.choices)
         movement = seat.status["political_movements"][0]
         self.assertEqual((movement["support"], movement["radicalism"]), (425, 612))
         formation = seat.status["country_formations"][0]
@@ -141,6 +156,28 @@ class M4Scan(unittest.TestCase):
         self.assertIn("State.GetPotentialDecrees", bridge.calls[0][0])
         self.assertIn("CountryFormation.SupportCandidate(GetPlayer, Country.Self)",
                       bridge.calls[0][0])
+
+    def test_company_read_reports_slots_and_can_disband(self):
+        bridge = FakeBridge(company_read(
+            slots=(1, 2),
+            companies=(
+                {"id": "c:1", "name": "Steel Works", "can_disband": True},
+                {"id": "c:2", "name": "Old Company", "can_disband": False},
+            ),
+        ))
+
+        companies = m4._companies_read(bridge, "GBR", 1839, 1)
+
+        self.assertEqual(companies["slots"], {"used": 1, "max": 2, "free": 1})
+        self.assertEqual(
+            [row["can_disband"] for row in companies["established"]],
+            [True, False],
+        )
+        body = bridge.calls[0][0]
+        self.assertIn("GetPlayer.GetNumCompanies", body)
+        self.assertIn("GetPlayer.GetMaxNumCompanies", body)
+        self.assertIn("Company.GetCompanyType", body)
+        self.assertIn("RemoveCompany(CompanyType.Self)", body)
 
 
 class M4Execute(unittest.TestCase):

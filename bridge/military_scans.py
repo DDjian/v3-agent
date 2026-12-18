@@ -104,6 +104,32 @@ def head_body(g):
         S('IsValid(Country.MobilizeAllArmies)'), S('IsValid(Country.DemobilizeAllArmies)')))], .08)
 
 
+def _invasion_fields():
+    return [
+        'War.GetNameNoFormatting', 'Invasion.GetName',
+        'Invasion.GetInvaderCountry.GetNameNoFormatting',
+        'Invasion.GetInvadedCountry.GetNameNoFormatting',
+        'Invasion.GetTargetState.GetNameNoFormatting',
+        milli('Invasion.GetProgress'),
+        'ToString_int32(Invasion.GetPreparationDaysLeftRaw)',
+        _concat([S('Invasion.HasEnded'), S('Invasion.IsOnInvaderSide(Country.Self)'),
+                 S('Invasion.IsValid')]),
+    ]
+
+
+def invasion_defense_body(g):
+    """Defensive eligibility with both MilitaryFormation and Invasion in scope."""
+    body = ''
+    for formations, key, command in (
+            ('GetMilitaryFormationsArmy', 'mso_wda', 'DeployArmyToDefend'),
+            ('GetMilitaryFormationsFleet', 'mso_wdf', 'DeployFleetToDefend')):
+        row = state(key, g, [emit(key + '|', cat(
+            MF + 'GetIDString', *_invasion_fields(),
+            S('IsValid(Invasion.' + command + '(' + MF + 'Self))')))], .12)
+        body += model('AccessPlayer.' + formations, row)
+    return body
+
+
 def overview_body(g):
     """Armies, fleets (+ mission regions/types), wars, fronts, battles, invasions."""
     body = model('Country.GetMilitaryFormationsArmy',
@@ -128,17 +154,11 @@ def overview_body(g):
         'ToString_int32(Front.GetPlayerSideNumUnitsAtFront)',
         'ToString_int32(Front.GetPlayerSideNumUnitsTraveling)'))], .12)
     invasion = state('mso_wi', g, [emit('mso_wi|', cat(
-        'War.GetNameNoFormatting', 'Invasion.GetName', 'Invasion.GetInvaderCountry.GetNameNoFormatting',
-        'Invasion.GetInvadedCountry.GetNameNoFormatting', 'Invasion.GetTargetState.GetNameNoFormatting',
-        milli('Invasion.GetProgress'), 'ToString_int32(Invasion.GetPreparationDaysLeftRaw)',
-        _concat([S('Invasion.HasEnded'), S('Invasion.IsOnInvaderSide(Country.Self)'),
-                 S('Invasion.IsValid'),
-                 S('IsValid(Invasion.DeployArmyToDefend(' + MF + 'Self))'),
-                 S('IsValid(Invasion.DeployFleetToDefend(' + MF + 'Self))')]),
+        *_invasion_fields(),
         'ToString_int32(Invasion.GetNumDefendingArmies)',
         'ToString_int32(Invasion.GetNumInvadingArmies)'))], .12)
     body += model('Country.AccessWars', war + model('War.AccessFronts', front) +
-                  model('War.GetInvasions', invasion))
+                  model('War.GetInvasions', invasion + invasion_defense_body(g)))
     battle = state('mso_b', g, [emit('mso_b|', cat(
         'War.GetNameNoFormatting', 'Battle.GetName', 'Battle.GetWinner.GetNameNoFormatting',
         'Battle.GetAttacker.GetNameNoFormatting', 'Battle.GetDefender.GetNameNoFormatting',
@@ -404,15 +424,28 @@ def parse(lines):
                                    'attacker_wounded': _int(row[6], 0),
                                    'defender_dead': _int(row[7], 0),
                                    'defender_wounded': _int(row[8], 0), 'date': row[9]})
+    # Join the two eligibility lists to the invasion within this paused read.
+    def eligible(prefix):
+        return {tuple(row[1:9]) for row in r.get(prefix, [])
+                if len(row) == 10 and row[9] == '1'}
+
+    army_defense, fleet_defense = eligible('mso_wda'), eligible('mso_wdf')
     for row in r.get('mso_wi', []):
-        if len(row) == 10 and len(row[7]) == 5 and set(row[7]) <= {'0', '1'}:
-            out['invasions'].append({
-                'war': row[0], 'name': row[1], 'invader': row[2], 'invaded': row[3],
-                'target_state': row[4], 'progress_milli': _int(row[5], 0),
-                'prep_days': _int(row[6]), 'ended': row[7][0] == '1',
-                'on_invader_side': row[7][1] == '1', 'valid': row[7][2] == '1',
-                'can_defend_army': row[7][3] == '1', 'can_defend_fleet': row[7][4] == '1',
-                'defending_armies': _int(row[8], 0), 'invading_armies': _int(row[9], 0)})
+        if len(row) != 10:
+            continue
+        flags = _flags(row[7], 3) or _flags(row[7], 5)
+        if not flags:
+            continue
+        key = tuple(row[:8])
+        can_army = flags[3] if len(flags) == 5 else key in army_defense
+        can_fleet = flags[4] if len(flags) == 5 else key in fleet_defense
+        out['invasions'].append({
+            'war': row[0], 'name': row[1], 'invader': row[2], 'invaded': row[3],
+            'target_state': row[4], 'progress_milli': _int(row[5], 0),
+            'prep_days': _int(row[6]), 'ended': flags[0],
+            'on_invader_side': flags[1], 'valid': flags[2],
+            'can_defend_army': can_army, 'can_defend_fleet': can_fleet,
+            'defending_armies': _int(row[8], 0), 'invading_armies': _int(row[9], 0)})
 
     keymap = {'mso_ag': 'assigned_generals', 'mso_aa': 'assigned_admirals',
               'mso_ug': 'unassigned_generals', 'mso_ua': 'unassigned_admirals',
